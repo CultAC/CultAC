@@ -773,7 +773,6 @@ public class CheckManager {
                 PacketOrderI.class,
                 PacketOrderM.class,
                 PacketOrderO.class,
-                RotationBreak.class,
                 BadPacketsE.class,
                 BadPacketsR.class,
                 BadPacketsX.class,

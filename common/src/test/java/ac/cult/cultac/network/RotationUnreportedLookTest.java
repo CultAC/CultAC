@@ -71,7 +71,6 @@ class RotationUnreportedLookTest {
     }
 
     /** Minecraft#startUseItem reads the hit of the same pick as a dig. */
-    @Disabled("Not ported: 8852f0b0")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -116,7 +115,6 @@ class RotationUnreportedLookTest {
     }
 
     /** One pick serves every action of a client tick. */
-    @Disabled("Not ported: 8852f0b0")
     @Test
     void aPlacementAndADigOnTwoBlocksInOneTickBeforeLoadingStillFlag() throws Exception {
         try (var t = new Joined(DOWN_BESIDE)) {
@@ -133,7 +131,6 @@ class RotationUnreportedLookTest {
         }
     }
 
-    @Disabled("Not ported: 8852f0b0")
     @Test
     void twoBlocksPlacedAgainstInOneTickBeforeLoadingStillFlag() throws Exception {
         try (var t = new Joined(DOWN_BESIDE)) {

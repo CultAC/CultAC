@@ -36,6 +36,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientBlockGeometry;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import io.netty.buffer.ByteBuf;
@@ -62,6 +63,8 @@ import org.jetbrains.annotations.Nullable;
 // https://github.com/GeyserMC/Geyser/blob/master/connector/src/main/java/org/geysermc/connector/network/session/cache/ChunkCache.java
 public class CompensatedWorld {
     private static final int MAX_PENDING_PREDICTIONS = 1024;
+    private static final int MAX_ANSWERS = 16;
+    private static final double UNVOUCHED_STEP = 0.28;
     private static final int MAX_REINTERN_CONTENT_COMPARISONS_PER_TICK = 10;
     private static final int MAX_REINTERN_HASH_CALCULATIONS_PER_TICK = 50;
     private static final int MAX_REINTERN_ATTEMPTED_COMPARISONS_PER_TICK = 100;
@@ -172,6 +175,8 @@ public class CompensatedWorld {
     private int clientWireSequence;
     /** The newest block-changed ack sequence sent to the client: the server answered every prediction up to it. */
     private int answeredPredictionSequence = -1;
+    /** The last answers that reached a higher sequence, oldest first: the sequence and the ping written behind it. */
+    private final ArrayDeque<Answer> answers = new ArrayDeque<>();
     /** BlockStatePredictionHandler#lastTeleportSequence: the prediction sequence when the client last took a teleport. */
     private int lastTeleportPredictionSequence = -1;
 
@@ -184,6 +189,9 @@ public class CompensatedWorld {
     private @Nullable List<ReplacedBlock> replacedBlocks;
     private final UnsentSlotStart unsentSlotStart;
     private final DeclaredPlacements declaredPlacements;
+    /** Cells of {@link #plantedCrop} by the sequence of their use. */
+    private final Long2IntOpenHashMap unlitCrops = new Long2IntOpenHashMap();
+    private boolean cropsRefused;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<BlockEntityData> selectionOriginalBlockEntities =
             new Long2ObjectOpenHashMap<>();
@@ -826,6 +834,7 @@ public class CompensatedWorld {
         clientPredictionSequence = 0;
         clientWireSequence = 0;
         answeredPredictionSequence = -1;
+        answers.clear();
         lastTeleportPredictionSequence = -1;
         isCurrentlyPredicting = false;
         currentlyChangedBlocks.clear();
@@ -840,6 +849,7 @@ public class CompensatedWorld {
         unsentSlotStart.clear();
         player.clientSideCrystals.clear();
         declaredPlacements.clear();
+        unlitCrops.clear();
     }
 
     /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
@@ -854,6 +864,10 @@ public class CompensatedWorld {
      * {@link #restOn}: the caller resyncs the client once the acknowledgement is written.
      */
     public boolean handlePredictionConfirmation(int prediction, int transaction) {
+        if (prediction > answeredPredictionSequence) {
+            if (answers.size() >= MAX_ANSWERS) answers.removeFirst();
+            answers.addLast(new Answer(prediction, transaction));
+        }
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
         unsentSlotStart.answered(prediction, transaction);
         declaredPlacements.answered(prediction, transaction);
@@ -1074,9 +1088,38 @@ public class CompensatedWorld {
         if (player.isBedrockMovement()) return;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             player.getGhostBlockMitigator().onClientAck(prediction);
-            clientOnly.endUpTo(prediction);
+            boolean snapsBack = !tracksTeleportSequence() || lastTeleportPredictionSequence < prediction;
+            for (var ended : clientOnly.endUpTo(prediction)) clientEndedHold(ended, snapsBack);
             declaredPlacements.endUpTo(prediction);
+            unlitCrops.values().removeIf(sequence -> sequence <= prediction);
         });
+    }
+
+    /**
+     * ClientLevel#syncBlockState for a state only the client held; the world kept the server's. Entity#rideTick seats a
+     * rider again in the same tick.
+     */
+    private void clientEndedHold(ClientOnlyBlocks.Ended ended, boolean snapsBack) {
+        BlockPos pos = BlockPos.of(ended.position());
+        int state = getBlockStateIdAt(pos);
+        if (!snapsBack || player.inVehicle() || state == ended.state() || !clientIsInside(pos, state)) return;
+        clientSyncedBlock(pos, state, ended.origin(), true);
+    }
+
+    /**
+     * The position a prediction made now keeps. While a correction is in flight nothing vouches for where the client
+     * went, so only a free position less than one tick's sprint from the correction's, and no higher, is kept.
+     */
+    private @Nullable Vec3 predictionOrigin() {
+        Vec3 at = new Vec3(player.x, player.y, player.z);
+        var setbacks = player.getSetbackTeleportUtil();
+        if (!setbacks.shouldBlockMovement() && !setbacks.isPendingSetback()) return at;
+        SetBackData required = setbacks.getRequiredSetBack();
+        if (required == null) return null;
+        Vec3 target = required.getTeleportData().getLocation();
+        boolean near = at.y <= target.y && at.distanceToSqr(target) < UNVOUCHED_STEP * UNVOUCHED_STEP;
+        SimpleCollisionBox inside = player.boundingBox.copy().expand(-SimpleCollisionBox.COLLISION_EPSILON);
+        return near && Collisions.isEmpty(player, inside) ? at : null;
     }
 
     /**
@@ -1093,17 +1136,43 @@ public class CompensatedWorld {
             if (!selectionOriginalBlockEntities.containsKey(position))
                 selectionOriginalBlockEntities.put(position, clientBlockEntities.stored(pos));
         }
+        BlockPrediction pending = originalServerBlocks.get(position);
         clientOnly.hold(
-                pos.asLong(),
+                position,
                 ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)),
                 sequence,
-                false);
+                false,
+                pending == null ? predictionOrigin() : pending.getPlayerPosition());
     }
 
     /** Ends the hold {@link #holdClientOnly} made at {@code pos} with {@code sequence}, unless a later one replaced it. */
     public void forgetClientOnly(BlockPos pos, int sequence) {
         long position = pos.asLong();
         if (clientOnly.holds(position) && clientOnly.sequence(position) == sequence) clientOnly.forget(position);
+    }
+
+    /**
+     * A predicted use wrote a crop at {@code pos}. Its CropBlock#canSurvive reads the client's light, which is unknown.
+     * Until the client applies the acknowledgement of that use it holds either the crop or the block before it.
+     */
+    public void plantedCrop(BlockPos pos) {
+        if (!player.isBedrockMovement()) unlitCrops.put(pos.asLong(), clientWireSequence);
+    }
+
+    /** Whether the client may have refused a crop of {@link #plantedCrop}. */
+    public boolean mayRefuseUnlitCrops() {
+        return !unlitCrops.isEmpty();
+    }
+
+    /** {@code query} in the level of a client that refused every crop of {@link #plantedCrop}. */
+    public <T> T withoutUnlitCrops(java.util.function.Supplier<T> query) {
+        boolean previous = cropsRefused;
+        cropsRefused = true;
+        try {
+            return query.get();
+        } finally {
+            cropsRefused = previous;
+        }
     }
 
     /** Whether the movement from {@code from} to {@code to} meets the block at {@code pos}. */
@@ -1327,7 +1396,8 @@ public class CompensatedWorld {
             if (predicted == server) continue;
             applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
             geysers.updateBlock(pos, predicted, server);
-            clientOnly.hold(pos.asLong(), predicted, withheld.wireSequence(), false);
+            clientOnly.hold(
+                    pos.asLong(), predicted, withheld.wireSequence(), false, prediction.getPlayerPosition());
             changed = true;
         }
         if (met && changed) {
@@ -1496,8 +1566,15 @@ public class CompensatedWorld {
         int state = stateIdOrAir(originalBlockId);
         if (getBlockStateIdAt(vector3i) != state) {
             updateBlock(vector3i.getX(), vector3i.getY(), vector3i.getZ(), state);
-            clientSyncedBlock(vector3i, state, playerPosition, snapsBack);
+            // A later use the server did not receive keeps the client's one pending entry for the position.
+            clientSyncedBlock(vector3i, state, playerPosition, snapsBack && !clientOnly.holds(vector3i.asLong()));
         }
+    }
+
+    /** Entity#isColliding of the client with {@code state} at {@code pos}. */
+    private boolean clientIsInside(BlockPos pos, int state) {
+        return ClientBlockShapes.movement(player, state, pos.getX(), pos.getY(), pos.getZ())
+                .isIntersected(player.boundingBox);
     }
 
     /** ClientLevel#syncBlockState left {@code state} at {@code vector3i} in place of the client's prediction. */
@@ -1507,9 +1584,7 @@ public class CompensatedWorld {
             // validate it.
             final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
             setbackUtil.executeForceResync("block ack");
-        } else if (snapsBack
-                && ClientBlockShapes.movement(player, state, vector3i.getX(), vector3i.getY(), vector3i.getZ())
-                        .isIntersected(player.boundingBox)) {
+        } else if (snapsBack && clientIsInside(vector3i, state)) {
             // The player will teleport themselves if they get stuck in the reverted block
             player.lastX = player.x;
             player.lastY = player.y;
@@ -1557,7 +1632,9 @@ public class CompensatedWorld {
             if (block.earlier() == null) originalServerBlocks.remove(pos.asLong());
             else originalServerBlocks.put(pos.asLong(), block.earlier());
             ClientOnlyBlocks.Held held = block.clientOnly();
-            if (held != null) clientOnly.hold(pos.asLong(), held.state(), held.sequence(), held.placed());
+            if (held != null) {
+                clientOnly.hold(pos.asLong(), held.state(), held.sequence(), held.placed(), held.origin());
+            }
             int predicted = getBlockStateIdAt(pos);
             player.getGhostBlockMitigator().handleNewBlock(pos);
             if (predicted == block.state()) continue;
@@ -1615,6 +1692,36 @@ public class CompensatedWorld {
      */
     public void predictEarlierAction(int localSequence, int wireSequence, int answeredBy, Runnable action) {
         predictPastAction(localSequence, wireSequence, answeredBy, true, action);
+    }
+
+    /**
+     * Predicts {@code action} for a use the client shows only now to have succeeded, under the counter and the wire
+     * sequence it was sent with. The server may have answered it already: the client's own change then ends at that
+     * answer's ping, and is not predicted once the client has handled it. Returns whether it was predicted.
+     */
+    public boolean repeatPrediction(int localSequence, int wireSequence, Runnable action) {
+        int answeredBy = answeredBy(wireSequence);
+        int received = player.lastTransactionReceived.get();
+        // A counter not reached yet belongs to a level the client has left.
+        if (isCurrentlyPredicting
+                || localSequence > clientPredictionSequence
+                || answeredBy != UnsentSlotStart.NOT_ANSWERED && received >= answeredBy) return false;
+        predictPastAction(localSequence, wireSequence, answeredBy, false, action);
+        return true;
+    }
+
+    /**
+     * The ping behind the first answer that covers {@code wireSequence}, the last one received where that answer is no
+     * longer kept, or {@link UnsentSlotStart#NOT_ANSWERED}.
+     */
+    private int answeredBy(int wireSequence) {
+        if (wireSequence > answeredPredictionSequence) return UnsentSlotStart.NOT_ANSWERED;
+        Answer oldest = answers.peekFirst();
+        if (oldest == null || answers.size() >= MAX_ANSWERS && wireSequence <= oldest.sequence()) {
+            return player.lastTransactionReceived.get();
+        }
+        for (Answer answer : answers) if (answer.sequence() >= wireSequence) return answer.transaction();
+        return player.lastTransactionReceived.get();
     }
 
     /** {@link #predictEarlierAction} for an action of this client tick, whose pick came before it. */
@@ -1678,6 +1785,8 @@ public class CompensatedWorld {
     }
 
     private record PredictionBatch(int wireSequence, List<BlockPos> blocks) {}
+
+    private record Answer(int sequence, int transaction) {}
 
     public static long chunkPositionToLong(int x, int z) {
         return ((x & 0xFFFFFFFFL) << 32L) | (z & 0xFFFFFFFFL);
@@ -1916,8 +2025,6 @@ public class CompensatedWorld {
                                         prediction.getSequence())));
             }
             if (prediction == null) {
-                boolean isPlayerTryingToDisableCult =
-                        player.getSetbackTeleportUtil().shouldBlockMovement();
                 originalServerBlocks.put(
                         asVector.asLong(),
                         new BlockPrediction(
@@ -1925,7 +2032,9 @@ public class CompensatedWorld {
                                 asVector,
                                 serverState,
                                 newState,
-                                isPlayerTryingToDisableCult ? null : new Vec3(player.x, player.y, player.z),
+                                clientOnly.holds(asVector.asLong())
+                                        ? clientOnly.origin(asVector.asLong())
+                                        : predictionOrigin(),
                                 clientWireSequence)); // Remember server controlled block type
             } else {
                 prediction.setForBlockUpdate(
@@ -2373,6 +2482,11 @@ public class CompensatedWorld {
     }
 
     private int blockStateIdAt(int x, int y, int z, boolean ownerRead) {
+        if (cropsRefused) {
+            long position = new BlockPos(x, y, z).asLong();
+            BlockPrediction crop = unlitCrops.containsKey(position) ? originalServerBlocks.get(position) : null;
+            if (crop != null) return stateIdOrAir(crop.getOriginalBlockId());
+        }
         // A view opened inside a pick exchanges the states of the world, which the pick's originals only hide.
         if (readingSelectionSnapshot && !viewWrite) {
             long position = new BlockPos(x, y, z).asLong();

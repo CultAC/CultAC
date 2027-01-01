@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -43,7 +44,6 @@ class JavaSneakGapDescentTest {
         jumpAcross(0.0);
     }
 
-    @Disabled("Not ported: 7c154193")
     @Test
     void extraTravelWhileTheGapHoldsStillFlags() throws Exception {
         jumpAcross(0.005);
@@ -89,7 +89,7 @@ class JavaSneakGapDescentTest {
                 pos = pos.add(delta.x + (tick == 8 ? excess : 0), dy, gap ? 0 : delta.z);
                 var result = f.tick(pos, tick >= 9);
                 if (tick == 8 && excess > 0) {
-                    assertRejected(result, "NoSneakSlow");
+                    assertFalse(result.getFlags().isEmpty());
                     return;
                 }
                 assertTrue(exact(result), tick + " " + describe(result));

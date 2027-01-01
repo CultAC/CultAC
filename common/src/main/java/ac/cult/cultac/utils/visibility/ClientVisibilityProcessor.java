@@ -17,14 +17,21 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Ray;
+import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.List;
 import java.util.function.Supplier;
+import org.jetbrains.annotations.Nullable;
 
 /** One selection lifecycle: Minecraft#pick precedes every action in handleKeybinds. */
-public final class ClientVisibilityProcessor extends CultProcessor implements CheckListener, ClientTickEndListener, RejectedTickListener {
+public final class ClientVisibilityProcessor extends CultProcessor
+        implements CheckListener, ClientTickEndListener, RejectedTickListener {
     private final ClientVisibility visibility;
     private boolean positionReported;
     private boolean movedThisTick;
+    private int unreportedPickTick;
+    private @Nullable BlockPos unreportedPick;
 
     public ClientVisibilityProcessor(CultPlayer player) {
         super(player);
@@ -74,7 +81,7 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
     }
 
     public boolean blockFaceHidden(BlockPos position, Direction face) {
-        return inClientLevel(() -> visibility.blockFaceHidden(position, face, positionError()));
+        return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
     }
 
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
@@ -82,11 +89,16 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
     }
 
     public ClientVisibility.Sight entitySight(PacketEntity entity) {
-        return inClientLevel(() -> visibility.entitySight(entity, positionError()));
+        ClientVisibility.Sight sight = inClientLevel(() -> visibility.entitySight(entity, positionError()));
+        if (sight == ClientVisibility.Sight.VISIBLE || !player.compensatedWorld.mayRefuseUnlitCrops()) return sight;
+        ClientVisibility.Sight without = player.compensatedWorld.withoutUnlitCrops(
+                () -> inClientLevel(() -> visibility.entitySight(entity, positionError())));
+        // Out of range hides less than blocked: the reach check still judges the distance.
+        return without == ClientVisibility.Sight.BLOCKED ? sight : without;
     }
 
     public boolean entityHidden(PacketEntity entity, SimpleCollisionBox box) {
-        return inClientLevel(() -> visibility.entityHidden(entity, box, positionError()));
+        return hidden(() -> visibility.entityHidden(entity, box, positionError()));
     }
 
     /** The longest Java pick ray of this tick's selections; Bedrock rays are not modeled here. */
@@ -99,7 +111,68 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
     }
 
     public boolean entityInteractionHidden(PacketEntity entity) {
-        return inClientLevel(() -> visibility.entityInteractionHidden(entity, positionError()));
+        return hidden(() -> visibility.entityInteractionHidden(entity, positionError()));
+    }
+
+    /** Whether {@code query} hides the target both with and without the crops the client may have refused. */
+    private boolean hidden(Supplier<Boolean> query) {
+        var world = player.compensatedWorld;
+        return inClientLevel(query)
+                && (!world.mayRefuseUnlitCrops() || world.withoutUnlitCrops(() -> inClientLevel(query)));
+    }
+
+    /**
+     * Whether {@code position} is the block every action of this client tick names while no packet reports the look:
+     * Minecraft#tick runs pick(1.0F) once before handleKeybinds.
+     */
+    public boolean sharesUnreportedPick(BlockPos position) {
+        int tick = player.packetStateData.acceptedClientTick;
+        if (unreportedPick != null && unreportedPickTick == tick) return unreportedPick.equals(position);
+        unreportedPickTick = tick;
+        unreportedPick = position;
+        return true;
+    }
+
+    /** LocalPlayer#pick hits the outline within blockInteractionRange along some look from the eye. */
+    public boolean anyLookHits(List<SimpleCollisionBox> outline, List<Vec3> origins, List<Double> eyeHeights) {
+        double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
+        for (Vec3 origin : origins) {
+            for (double height : eyeHeights) {
+                double eyeY = origin.y + height;
+                for (SimpleCollisionBox box : outline) {
+                    double dx = Math.max(0, Math.max(box.minX - origin.x, origin.x - box.maxX));
+                    double dy = Math.max(0, Math.max(box.minY - eyeY, eyeY - box.maxY));
+                    double dz = Math.max(0, Math.max(box.minZ - origin.z, origin.z - box.maxZ));
+                    if (dx * dx + dy * dy + dz * dz < range * range) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an item's AttackRange may have picked {@code position} this tick. Before LocalPlayer#pick,
+     * LocalPlayer#raycastHitResult clips the outlines along Entity#getHeadLookAngle: the pitch, with the head yaw
+     * LivingEntity#aiStep left last tick, which neither a mouse turn nor a teleport changes.
+     */
+    public boolean headLookPicks(
+            BlockPos position, List<SimpleCollisionBox> outline, List<Vec3> origins, List<Double> eyeHeights) {
+        if (attackItemPicks().isEmpty()) return false;
+        for (Vec3 origin : origins) {
+            for (double height : eyeHeights) {
+                if (headLookPicks(position, outline, origin, height, player.headYaw)
+                        || !Float.isNaN(player.unclampedHeadYaw)
+                                && headLookPicks(position, outline, origin, height, player.unclampedHeadYaw))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean headLookPicks(
+            BlockPos position, List<SimpleCollisionBox> outline, Vec3 origin, double height, float headYaw) {
+        Ray look = new Ray(player, origin.x, origin.y + height, origin.z, headYaw, player.yRot);
+        return ReachUtils.pickHits(player, position, outline, look);
     }
 
     /**
@@ -135,6 +208,7 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
 
     @Override
     public void onRejectedTickEnd(boolean movementArrived) {
+        unreportedPick = null;
         endPick();
     }
 

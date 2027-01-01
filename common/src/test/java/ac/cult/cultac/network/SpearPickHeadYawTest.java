@@ -50,7 +50,6 @@ class SpearPickHeadYawTest {
 
     private static final int STONE = 2;
 
-    @Disabled("Not ported: 58d4ddfa")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -64,7 +63,6 @@ class SpearPickHeadYawTest {
         }
     }
 
-    @Disabled("Not ported: 58d4ddfa")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,

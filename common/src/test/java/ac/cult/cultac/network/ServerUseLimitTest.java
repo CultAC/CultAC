@@ -1720,7 +1720,6 @@ class ServerUseLimitTest {
         assertFullDigNotFlagged(state("lava"));
     }
 
-    @Disabled("Not ported: 43f6b236")
     @Test
     void aHandledPickupOfTheWaterOnlyTheClientHoldsEndsIt() throws Exception {
         try (var s = new Session(20)) {
@@ -1746,7 +1745,6 @@ class ServerUseLimitTest {
         }
     }
 
-    @Disabled("Not ported: 43f6b236")
     @Test
     void aHandledPickupOfWaterTheClientAlreadyTookFillsNoBucket() throws Exception {
         try (var s = new Session(20)) {

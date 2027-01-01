@@ -7,7 +7,6 @@ import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.PostFlyingBlockBreakListener;
-import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -32,7 +31,7 @@ import java.util.List;
         description = "Tried to break a block without looking at it",
         experimental = true)
 public class RotationBreak extends Check
-        implements BlockBreakListener, PostFlyingBlockBreakListener, ClientTickEndListener, RejectedTickListener {
+        implements BlockBreakListener, PostFlyingBlockBreakListener, ClientTickEndListener {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying], action={digging}");
 
     // Once the player has flagged, its digs wait for the look they were made with and reach the server only if it hits.
@@ -41,8 +40,6 @@ public class RotationBreak extends Check
     // From 26.3, a boat rider's breaks of this client tick and where its pick saw it from.
     private final List<TurnedBreak> turnedBreaks = new ArrayList<>();
     private final List<BlockBreak> heldDigs = new ArrayList<>();
-    private int unreportedPickTick;
-    private BlockPos unreportedPick;
 
     public RotationBreak(CultPlayer player, ClientVisibilityProcessor visibility) {
         super(player);
@@ -61,7 +58,6 @@ public class RotationBreak extends Check
     protected void onResume() {
         flagBuffer = 0;
         turnedBreaks.clear();
-        unreportedPick = null;
     }
 
     // Minecraft#tick sends a dig from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
@@ -97,15 +93,6 @@ public class RotationBreak extends Check
         turnedBreaks.clear();
     }
 
-    @Override
-    public void onRejectedTickMovement() {}
-
-    /** The next tick picks again, with acceptedClientTick still this one's. */
-    @Override
-    public void onRejectedTickEnd(boolean movementArrived) {
-        unreportedPick = null;
-    }
-
     private void judge(BlockBreak blockBreak, List<Vec3> origins, float yaw) {
         boolean held = hold().gating(blockBreak);
         if (!heldDigs.isEmpty()) heldDigs.remove(blockBreak);
@@ -136,7 +123,7 @@ public class RotationBreak extends Check
 
     private boolean didRayTraceHit(BlockBreak blockBreak, List<Vec3> origins, List<Double> eyeHeights, float yaw) {
         boolean lookUnreported = player.lookUnreported();
-        if (lookUnreported && !sharesUnreportedPick(blockBreak.position)) return false;
+        if (lookUnreported && !visibility.sharesUnreportedPick(blockBreak.position)) return false;
         SimpleCollisionBox box = new SimpleCollisionBox(blockBreak.position);
 
         // Start checking if player is in the block
@@ -158,7 +145,7 @@ public class RotationBreak extends Check
         possibleLookDirs.add(new float[] {player.lastTickXRot, player.lastTickYRot});
 
         List<SimpleCollisionBox> outline = visibility.outlineBoxes(blockBreak.position);
-        if (lookUnreported) return anyLookHits(outline, origins, eyeHeights);
+        if (lookUnreported) return visibility.anyLookHits(outline, origins, eyeHeights);
         for (Vec3 origin : origins) {
             for (double d : eyeHeights) {
                 for (float[] lookDir : possibleLookDirs) {
@@ -168,33 +155,7 @@ public class RotationBreak extends Check
             }
         }
 
-        return false;
-    }
-
-    // Minecraft#tick runs pick(1.0F) once before handleKeybinds, so every dig of one client tick names its block.
-    private boolean sharesUnreportedPick(BlockPos position) {
-        int tick = player.packetStateData.acceptedClientTick;
-        if (unreportedPick != null && unreportedPickTick == tick) return unreportedPick.equals(position);
-        unreportedPickTick = tick;
-        unreportedPick = position;
-        return true;
-    }
-
-    // LocalPlayer#pick hits the outline within blockInteractionRange along some look from the eye.
-    private boolean anyLookHits(List<SimpleCollisionBox> outline, List<Vec3> origins, List<Double> eyeHeights) {
-        double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
-        for (Vec3 origin : origins) {
-            for (double d : eyeHeights) {
-                double eyeY = origin.y + d;
-                for (SimpleCollisionBox box : outline) {
-                    double dx = Math.max(0, Math.max(box.minX - origin.x, origin.x - box.maxX));
-                    double dy = Math.max(0, Math.max(box.minY - eyeY, eyeY - box.maxY));
-                    double dz = Math.max(0, Math.max(box.minZ - origin.z, origin.z - box.maxZ));
-                    if (dx * dx + dy * dy + dz * dz < range * range) return true;
-                }
-            }
-        }
-        return false;
+        return visibility.headLookPicks(blockBreak.position, outline, origins, eyeHeights);
     }
 
     private record TurnedBreak(BlockBreak blockBreak, List<Vec3> origins) {}

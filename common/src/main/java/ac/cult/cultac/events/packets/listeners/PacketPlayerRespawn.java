@@ -213,6 +213,7 @@ public class PacketPlayerRespawn {
                 player.checkManager.getListener(AirLiquidBreak.class).resetPending();
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
                 player.checkManager.getListener(AutoclickerLimit.class).onNewGameMode();
+                player.useSwing.onNewGameMode();
                 player.checkManager.getListener(BadPacketsM.class).onLogin();
                 player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
                 player.openWindow.closeFromLogin();

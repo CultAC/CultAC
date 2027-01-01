@@ -487,7 +487,6 @@ class UnsentSlotStartTest {
     private static final int SWORD_SLOT = 5;
 
     /** An instant replacement leaves the old dig active until continueAttack(false) stops it. */
-    @Disabled("Not ported: f9a24e93")
     @Test
     void stoppingTheOldDigDoesNotUndoAnInstantReplacement() throws Exception {
         for (var version : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
@@ -573,7 +572,6 @@ class UnsentSlotStartTest {
      * A walk against the dirt ends on its face, and the tick that breaks it goes on by the key input alone: the engine
      * takes a stop on that face for as likely, so only Phase reads the block.
      */
-    @Disabled("Not ported: c660e873")
     @Test
     void theClientWalksIntoTheBlockItBrokeBeforeTheSlotFollows() throws Exception {
         for (ClientVersion version : MODELED) {
@@ -626,6 +624,7 @@ class UnsentSlotStartTest {
         var digs = setUp(s, efficiency);
         JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
         s.f.player.compensatedWorld.updateBlock(AT_FEET, DIRT);
+        s.f.player.compensatedWorld.updateBlock(AT_EYES, AIR);
         for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         s.f.player.xRot = -90F;
         s.f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
@@ -635,5 +634,30 @@ class UnsentSlotStartTest {
         s.endTick();
         assertTrue(s.flags.isEmpty(), s.flags.toString());
         return digs;
+    }
+
+    /** A sword mines leaves at 1.5. Instant damage needs 0.2 * 30, so the synced bonus must reach 4.5. */
+    @Test
+    void useBehindLeavesProvesThePreviousTicksHotbarBreak() throws Exception {
+        for (double efficiency : new double[] {4.5, 4.49}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, efficiency);
+                digs.start(AT_EYES);
+                s.swing();
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s);
+
+                if (efficiency == 4.5) {
+                    assertTrue(s.flags.isEmpty(), s.flags.toString());
+                    assertEquals(AIR, s.world(AT_EYES));
+                    for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+                    assertEquals(LEAVES, s.world(AT_EYES));
+                } else {
+                    assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                    assertEquals(LEAVES, s.world(AT_EYES));
+                }
+            }
+        }
     }
 }

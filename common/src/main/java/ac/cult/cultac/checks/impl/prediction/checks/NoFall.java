@@ -5,6 +5,7 @@ import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.ElytraPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
@@ -111,10 +112,15 @@ public class NoFall implements EngineCheck {
 
         double validY = result.getAcceptedClosestToTarget().y;
         double targetY = result.getTarget().y;
-        // > 0 resets fall damage, we must protect against this
+        // > 0 resets fall damage, except for a player on a floor that rises by rounding alone, such as a floating boat.
+        double heldRise = desiredOnGround
+                        && result.getSimulationContext().isOnGround()
+                        && result.getSimulationContext().getLastOnGround() == DesyncStatus.TRUE
+                ? SimpleCollisionBox.COLLISION_EPSILON
+                : 0.0D;
         boolean sent = player.checkManager.getSimulationProcessor().isPredictingReportedMove();
         if (validY <= 0
-                && targetY > 0
+                && targetY > heldRise
                 && (sent || !result.getSimulationContext().isOnGround())) {
             result.addFlag(
                     noFallPseudo,

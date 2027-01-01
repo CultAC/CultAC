@@ -122,6 +122,8 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
 
     private boolean didRayTraceHit(
             BlockPlace place, List<Vec3> origins, List<Double> possibleEyeHeights, float yaw) {
+        boolean lookUnreported = player.lookUnreported();
+        if (lookUnreported && !visibility.sharesUnreportedPick(place.getPlacedAgainstBlockLocation())) return false;
         SimpleCollisionBox box = new SimpleCollisionBox(place.getPlacedAgainstBlockLocation());
 
         List<Vector3f> possibleLookDirs = new ArrayList<>(Arrays.asList(
@@ -142,6 +144,7 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
         possibleLookDirs.add(new Vector3f(player.lastTickXRot, player.lastTickYRot, 0));
 
         List<SimpleCollisionBox> outline = visibility.outlineBoxes(place.getPlacedAgainstBlockLocation());
+        if (lookUnreported) return visibility.anyLookHits(outline, origins, possibleEyeHeights);
         for (Vec3 origin : origins) {
             for (double d : possibleEyeHeights) {
                 for (Vector3f lookDir : possibleLookDirs) {
@@ -152,7 +155,7 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
             }
         }
 
-        return false;
+        return visibility.headLookPicks(place.getPlacedAgainstBlockLocation(), outline, origins, possibleEyeHeights);
     }
 
     private record TurnedPlace(BlockPlace place, List<Vec3> origins) {}

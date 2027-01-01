@@ -60,7 +60,7 @@ public final class BlockRaycast {
             (state, pos) -> {
                 var fluid = level.fluidAt(pos);
                 if (fluids == Fluid.NONE || fluid.isEmpty() || fluids == Fluid.SOURCE_ONLY && !fluid.isSource()) return Shapes.empty();
-                return FluidQueries.shape(fluid, () -> level.fluidAt(pos.relative(Direction.UP)));
+                return FluidQueries.shape(fluid, player.sight().wholeBlockFluids().test(fluid));
             });
     }
 

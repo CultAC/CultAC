@@ -56,6 +56,8 @@ import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
+import ac.cult.cultac.utils.blockplace.ClientFluidShapes;
+import ac.cult.cultac.utils.blockplace.UseSwing;
 import ac.cult.cultac.utils.blockplace.LookPlaceRecheck;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.BoatData;
@@ -269,6 +271,8 @@ public class CultPlayer implements GrimUser {
             new BlockActionReconciler(this);
     public final LookPlaceRecheck lookPlaceRecheck =
             new LookPlaceRecheck(this);
+    public final ClientFluidShapes clientFluidShapes = new ClientFluidShapes(this);
+    public final UseSwing useSwing = new UseSwing(this);
     public long rawTransactionPing = 0;
     public long lastTransSent = 0;
 
@@ -411,6 +415,8 @@ public class CultPlayer implements GrimUser {
     public int maxPlayerAttackSlow = 0;
     // Certain dampings from attacks after this tick's travel, which the next travel carries.
     public int attackSlowsAfterTravel = 0;
+    // An attack since the last travel that would have damped X/Z had the client been sprinting without reporting it.
+    public boolean unreportedSprintHit = false;
     // A prediction committed since the last tick end packet, accepted or not.
     public boolean travelPredictedThisClientTick = false;
     public @MonotonicNonNull GameMode gamemode;

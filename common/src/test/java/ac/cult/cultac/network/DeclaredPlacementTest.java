@@ -906,7 +906,6 @@ class DeclaredPlacementTest {
     }
 
     /** MultiPlayerGameMode#startDestroyBlock sends START ahead of the slot a hotbar key chose in its tick. */
-    @Disabled("Not ported: 98c224fb")
     @Test
     void theSlotOfTheDiggingItemMayFollowTheStart() throws Exception {
         for (boolean nextTick : new boolean[] {false, true}) {
@@ -946,7 +945,6 @@ class DeclaredPlacementTest {
     }
 
     /** A client pressed against the block walks into its cell in the START's own tick, and sends the slot in the next. */
-    @Disabled("Not ported: 98c224fb")
     @Test
     void theClientWalksIntoTheCellAheadOfTheSlotThatBrokeIt() throws Exception {
         for (boolean carriesHoe : new boolean[] {true, false}) {

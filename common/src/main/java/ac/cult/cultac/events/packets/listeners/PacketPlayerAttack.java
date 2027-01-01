@@ -165,6 +165,7 @@ public class PacketPlayerAttack {
         player.attackStrength.onClaimedMainHand(player.getInventory().getHeldItem());
         player.attackStrength.onEntityAttack();
         AttackReset reset = attackReset(player, hurt);
+        if (reset == AttackReset.NONE && slowsUnreportedSprint(player, hurt)) player.unreportedSprintHit = true;
         player.sprintState.onAttack(reset);
         if (reset != AttackReset.NONE) player.maxPlayerAttackSlow += 1;
         if (reset == AttackReset.CERTAIN) {
@@ -174,6 +175,21 @@ public class PacketPlayerAttack {
             }
         }
         player.attackStrength.onReset();
+    }
+
+    /**
+     * Whether the attack would reach causeExtraKnockback if the client, which reports no sprint, sprinted nonetheless:
+     * a sprinting attack above 0.9 strength on a target its hurtClient can accept.
+     */
+    private static boolean slowsUnreportedSprint(CultPlayer player, AttackReset hurt) {
+        return hurt != AttackReset.NONE
+                && !player.isBedrockMovement()
+                && !player.isRiptidePose
+                && !player.compensatedEntities.getSelf().inVehicle()
+                && player.sprintState.flagKnown()
+                && !player.sprintState.flag()
+                && player.attackStrength.canBeFullStrength(
+                        ClientAttackStrength.delay(player.combatAttributes.attackSpeed()));
     }
 
     /**

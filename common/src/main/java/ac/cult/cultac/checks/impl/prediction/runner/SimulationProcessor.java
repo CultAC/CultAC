@@ -1911,14 +1911,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean turned = authoredMovementFrame == null
                 && !this.player.isBedrockMovement()
                 && this.unsentLook.holds()
-                && this.movesWithUnsentLook(diff, from, to, xRot, yRot, movementProfile);
+                && (this.unsentLook.taken()
+                        || this.movesWithUnsentLook(diff, from, to, false, xRot, yRot, movementProfile));
         if (turned) {
             xRot = this.unsentLook.yaw();
             yRot = this.unsentLook.pitch();
         }
         PredictionResult result =
                 this.callPrediction(diff, from, to, false, xRot, yRot, authoredMovementFrame, movementProfile);
-        if (turned) this.unsentLook.withhold(this.lastSentLookProbe, result);
+        if (this.lastSentLookProbe != null) this.unsentLook.withhold(this.lastSentLookProbe, result);
         this.lastSentLookProbe = null;
         this.groundHold.apply(result);
         // A move over 20 blocks is legitimate only up to the longest travel the engine produced this tick (a
@@ -2005,16 +2006,24 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /**
      * Whether the client's unsent turned look ({@link UnsentLook}) explains this position-only move that the last sent
-     * look flags. Both are judged as probes; {@link #lastSentLookProbe} keeps the last sent look's verdict.
+     * look flags. A tick that {@code withheld} its position ends within LocalPlayer#sendPosition's threshold of the last
+     * sent one; a sent position is judged exactly. Both are judged as probes; {@link #lastSentLookProbe} keeps the last
+     * sent look's verdict.
      */
     private boolean movesWithUnsentLook(
-            Vec3 diff, Vec3 from, Vec3 to, float xRot, float yRot, MovementProfile movementProfile) {
+            Vec3 diff,
+            Vec3 from,
+            Vec3 to,
+            boolean withheld,
+            float xRot,
+            float yRot,
+            MovementProfile movementProfile) {
         this.judgesProbe = true;
         try {
-            PredictionResult sent = this.callPrediction(diff, from, to, true, xRot, yRot, null, movementProfile);
+            PredictionResult sent = this.callPrediction(diff, from, to, withheld, xRot, yRot, null, movementProfile);
             if (sent.isExempt() || sent.getFlags().isEmpty()) return false;
             PredictionResult turned = this.callPrediction(
-                    diff, from, to, true, this.unsentLook.yaw(), this.unsentLook.pitch(), null, movementProfile);
+                    diff, from, to, withheld, this.unsentLook.yaw(), this.unsentLook.pitch(), null, movementProfile);
             if (!UnsentLook.explains(sent, turned)) return false;
             this.lastSentLookProbe = sent;
             return true;
@@ -2177,6 +2186,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.minPlayerAttackSlow = 0;
             this.player.maxPlayerAttackSlow = 0;
             this.player.attackSlowsAfterTravel = 0;
+            this.player.unreportedSprintHit = false;
             this.player.travelPredictedThisClientTick = true;
             if (this.player.isFlying) {
                 this.lastFlying.reset();
@@ -3095,6 +3105,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 : sent;
         Vec3 movement = end == position ? Vec3.ZERO : end.subtract(position);
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
+        if (this.unsentLook.holdsStated()
+                && (this.unsentLook.taken()
+                        || this.movesWithUnsentLook(movement, position, end, true, xRot, yRot, movementProfile))) {
+            xRot = this.unsentLook.yaw();
+            yRot = this.unsentLook.pitch();
+        }
         PredictionResult result;
         this.judgesProbe = true;
         try {
@@ -3102,6 +3118,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         } finally {
             this.judgesProbe = false;
         }
+        if (this.lastSentLookProbe != null) this.unsentLook.withhold(this.lastSentLookProbe, result);
+        this.lastSentLookProbe = null;
         this.handlePossibleRealities(result);
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
         boolean exactWithheldTravel = false;
@@ -4202,6 +4220,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
     }
 
+    /** Whether LocalPlayer#canStartSprinting certainly lets a client on foot sprint by its food, effects and use. */
+    private boolean mayStartSprinting(CultPlayer player) {
+        return (player.food > 6 || player.canFly)
+                && !player.compensatedEntities.hasPotionEffect(MovementEffect.BLINDNESS)
+                && !player.isSneaking
+                && !player.isClientUsingItem()
+                && (this.lastPrediction == null
+                        || !this.lastPrediction
+                                .getSimulationContext()
+                                .getWorldData()
+                                .isInWater());
+    }
+
     /**
      * The prediction on the claimed mod loader's build the player last followed, and on its other build when that one
      * fails or the movement is one the client sent, over a fluid current the two disagree on. An accepted movement
@@ -5175,6 +5206,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         // AbstractBoat#controlBoat reads the keys stored on the boat itself.
         if (riding != null) context.setBoatInputs(riding.boatInput);
         context.setKeys(player.packetStateData.knownInput);
+        context.setUnreportedSprintHit(player.unreportedSprintHit);
+        context.setSprintAllowed(player.unreportedSprintHit && this.mayStartSprinting(player));
         // LivingEntity#travelRidden runs Camel#tickRidden after getRiddenInput and before travel. LocalPlayer#aiStep
         // set zza from the keys this tick's root reads.
         if (riding instanceof PacketEntityCamel camel

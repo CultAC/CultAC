@@ -121,6 +121,14 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
     float waterMovementEfficiency;
 
     int minAttackSlow, maxAttackSlow;
+
+    /** See {@link CultPlayer#unreportedSprintHit}. */
+    @Setter
+    boolean unreportedSprintHit;
+
+    /** With {@link #unreportedSprintHit}: whether LocalPlayer#canStartSprinting certainly lets the client sprint. */
+    @Setter
+    boolean sprintAllowed;
     // WorldData must be generated based on movement state...
     // I don't want to give access to the world to everything - bad for performance and an antipattern
     WorldData worldData;
@@ -898,6 +906,18 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
     }
 
     /**
+     * The most X/Z dampings a candidate from {@code start} may carry. Toggle-sprint mods call setSprinting(true) at the
+     * start of a tick while forward is held, so Player#attack damps the movement and clears a sprint the client never
+     * reported. A start with a server velocity or an explosion needs a sprint the client could have started.
+     */
+    public int getMostAttackSlows(PredVector start) {
+        boolean unreported = unreportedSprintHit
+                && keys.forward()
+                && (sprintAllowed || start.packetModifiersLength() == 0);
+        return maxAttackSlow == 0 && unreported ? 1 : maxAttackSlow;
+    }
+
+    /**
      * The controller's sprint flag when Camel#getRiddenSpeed reads it. Minecraft#tick handles the attack key before
      * the level tick, so Player#causeExtraKnockback's setSprinting(false) holds through the camel's travel; the
      * passenger's LocalPlayer#aiStep then re-sprints before sendIsSprintingIfNeeded, so no STOP_SPRINTING is sent.
@@ -1003,6 +1023,8 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
         sb.append(", waterMovementEfficiency=").append(waterMovementEfficiency);
         sb.append(", minAttackSlow=").append(minAttackSlow);
         sb.append(", maxAttackSlow=").append(maxAttackSlow);
+        sb.append(", unreportedSprintHit=").append(unreportedSprintHit);
+        sb.append(", sprintAllowed=").append(sprintAllowed);
         sb.append(", worldData=").append(worldData);
         sb.append(", movementPatch=").append(movementPatch);
         sb.append(", fluidTagOrder=").append(fluidTagOrder);

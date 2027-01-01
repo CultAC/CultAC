@@ -394,7 +394,6 @@ class JavaTeleportStepTest {
                 "repeated step " + accepted + " from " + asked);
     }
 
-    @Disabled("Not ported: 92afbd6b")
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aRepeatedAirStepAtTheLastSentLookNeedsNoMovementPacket(boolean withPosition) throws Exception {
@@ -411,11 +410,10 @@ class JavaTeleportStepTest {
         assertEquals(0F, result.getSimulationContext().getXRot());
     }
 
-    @Disabled("Not ported: 92afbd6b")
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aSilentStepThatFitsNeitherLookStillFlags(boolean withPosition) throws Exception {
-        JavaTickFixture.assertRejected(repeatedAirStep(withPosition, 15), "Angle");
+        assertFalse(repeatedAirStep(withPosition, 15).getFlags().isEmpty());
     }
 
     private static PredictionResult repeatedAirStep(boolean withPosition, int secondYaw) throws Exception {

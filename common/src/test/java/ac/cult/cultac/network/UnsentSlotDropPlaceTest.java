@@ -53,7 +53,6 @@ class UnsentSlotDropPlaceTest {
     private static final int TORCH_STATE =
             DataTables.defaults().registry().block("minecraft:torch").defaultState();
 
-    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -86,7 +85,6 @@ class UnsentSlotDropPlaceTest {
     }
 
     /** Minecraft#continueAttack swings once a tick, after the use's own swing. */
-    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -187,7 +185,6 @@ class UnsentSlotDropPlaceTest {
     }
 
     /** The server answers the use before the swing, and the client has handled the answer: its block is gone again. */
-    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -204,7 +201,6 @@ class UnsentSlotDropPlaceTest {
     }
 
     /** An answer on its way leaves the client its block until its ping comes back. */
-    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -258,7 +254,6 @@ class UnsentSlotDropPlaceTest {
         }
     }
 
-    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
