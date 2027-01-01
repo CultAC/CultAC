@@ -27,6 +27,9 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
  *       its tick length from the rate it knew before its own pings. The full rate is proven for a frame by a pong at
  *       that rate, a tick end, then another pong at that rate; until then every tick end and prediction restarts the
  *       balance, a passenger's included.
+ *   <li>DeltaTracker.Timer paces ticks on the client's own clock, which may run slow by the tolerance the timers
+ *       share. A tick end therefore covers 50 ms plus that tolerance: charging less leaves a client at exactly 20 TPS
+ *       behind by the difference every tick.
  * </ul>
  */
 @CloudVerboseOnly
@@ -62,6 +65,7 @@ public class NegativeTimerCheck extends AbstractTimerCheck implements PostPredic
 
     public NegativeTimerCheck(CultPlayer cultPlayer) {
         super(cultPlayer, INFO);
+        chargeSlowClockTick();
         restart();
     }
 
@@ -137,6 +141,14 @@ public class NegativeTimerCheck extends AbstractTimerCheck implements PostPredic
         return rateProof == RateProof.PROVEN;
     }
 
+    /**
+     * The inherited charge is Timer's, 50 ms less the tolerance, for a client clock that runs fast. This check judges
+     * the clock that runs slow, whose tick lasts the tolerance longer.
+     */
+    private void chargeSlowClockTick() {
+        tickCharge = 2 * ONE_CLIENT_TICK - tickCharge;
+    }
+
     private boolean clientTicksAtFullRate() {
         return player.packetStateData.serverTickRate >= 20.0F;
     }
@@ -149,6 +161,7 @@ public class NegativeTimerCheck extends AbstractTimerCheck implements PostPredic
     @Override
     public void reload() {
         super.reload();
+        chargeSlowClockTick();
         this.clockDrift = (long) (getConfig().getDoubleElse(getConfigName() + ".drift", 1200.0) * 1e6);
     }
 }

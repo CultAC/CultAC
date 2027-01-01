@@ -309,6 +309,25 @@ class NegativeTimerTest {
         }
     }
 
+    /**
+     * A tick end covers the whole tick of a client clock slow by the tolerance the timers share, 200 ppm by default:
+     * charged Timer's 50 ms less that tolerance, a client at exactly 20 TPS falls 10 us behind every tick.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("fourReleases")
+    void aTickEndCoversTheTickOfASlowClientClock(String release, ClientVersion version) throws Exception {
+        try (var f = connect(version)) {
+            NegativeTimerCheck check = afterJoin(f);
+            answerOwnPing(f);
+            // Behind, but inside its drift: the tick end neither flags nor caps the balance.
+            behind(check, 900 * MILLI);
+            long before = balance(check);
+            f.tick(GROUND, true);
+            assertEquals(ONE_CLIENT_TICK + 10_000L, balance(check) - before, release);
+            assertEquals(0, check.getViolations(), release);
+        }
+    }
+
     /** A steady 0.9x client loses 5.5 ms a tick and flags once that exceeds both drifts, after about 22 seconds. */
     @ParameterizedTest(name = "{0}")
     @MethodSource("fourReleases")
