@@ -8,8 +8,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * The check flags on lobby servers too: its evidence needs none of the model that {@link LobbyMode} stops. Any other
- * check records nothing there.
+ * The check flags and withholds packets where a server's companion turned CultAC's checks off too: its evidence needs
+ * none of the model that {@link LobbyMode} may stop. Any other check records nothing there.
  */
 @Inherited
 @Retention(RetentionPolicy.RUNTIME)

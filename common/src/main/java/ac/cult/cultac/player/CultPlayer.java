@@ -33,6 +33,7 @@ import ac.cult.cultac.manager.player.handlers.NoOpResyncHandler;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.LobbyMode;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -659,8 +660,22 @@ public class CultPlayer implements GrimUser {
     }
 
     public void onPacketCancel() {
+        if (!serverChecksOff()) countInvalidPacket();
+    }
+
+    /**
+     * Withholds a crash or exploit packet and counts it as invalid. It stays withheld where the server's checks are
+     * off, which forwards every packet another handler cancels.
+     */
+    public void withholdHarmful(PacketReceiveEvent<?> event) {
+        if (serverChecksOff()) event.cancelFinally();
+        else event.setCancelled(true);
+        countInvalidPacket();
+    }
+
+    private void countInvalidPacket() {
         if (spamThreshold != -1 && cancelledPackets.incrementAndGet() > spamThreshold) {
-            if (isObserveOnly()) {
+            if (isSetToObserve()) {
                 if (!loggedPacketSpam) {
                     loggedPacketSpam = true;
                     LogUtil.info("Not disconnecting " + getName() + " for spamming invalid packets in observe-only");
@@ -1773,7 +1788,7 @@ public class CultPlayer implements GrimUser {
     /** A client withholding a packet a vanilla client always sends is treated as one withholding its pongs. */
     public void withheld(String what) {
         // Not failsOpen(): the client decides whether to answer a ping, so withholding them must not buy an exemption.
-        if (isObserveOnly()) {
+        if (isSetToObserve()) {
             LogUtil.warn("Not inspecting " + getName() + " any more; " + what);
             CultAPI.INSTANCE.getPlayerDataManager().exemptUser(user);
             return;
@@ -1893,9 +1908,25 @@ public class CultPlayer implements GrimUser {
         checkManager.getListener(TimerCheck.class).clientReached(clock);
         checkManager.getListener(VehicleTimer.class).clientReached(clock);
         for (AbstractCheck check : getChecks()) {
-            if (check instanceof Check c) c.lobbyLeft();
+            if (check instanceof Check c) c.serverLeft(true);
         }
         clientTickEndTimeout.onTickEnd(System.nanoTime());
+    }
+
+    /**
+     * Whether CultAC's own checks are off on the player's server while the cloud captures them there: the model runs
+     * on, and but for the {@link RunsInLobby} checks CultAC flags nothing and changes nothing. Any thread.
+     */
+    public boolean serverChecksOff() {
+        CultConnection connection = user.getCultConnection();
+        return connection != null && connection.lobby().checksOff();
+    }
+
+    /** The client leaves a server where its checks were off. On the packet owner. */
+    public void serverChecksOffLeft() {
+        for (AbstractCheck check : getChecks()) {
+            if (check instanceof Check c) c.serverLeft(false);
+        }
     }
 
     public boolean noModifyPacketPermission = false;
@@ -2012,11 +2043,21 @@ public class CultPlayer implements GrimUser {
         reload(CultAPI.INSTANCE.getConfigManager().getConfig());
     }
 
-    /**
-     * Whether CultAC only observes this player: as the network's shared settings set it for their backend server, else
-     * the instance's own mode.
-     */
+    /** Whether CultAC only observes this player: as set, or while their server's checks are off. */
     public boolean isObserveOnly() {
+        return serverChecksOff() || isSetToObserve();
+    }
+
+    /** Whether the codec sends this packet to the server as the client sent it, whatever a handler decided. */
+    public boolean forwardsOriginal(PacketReceiveEvent<?> event) {
+        return isSetToObserve() || serverChecksOff() && !event.isFinal();
+    }
+
+    /**
+     * Whether the network's shared settings make CultAC only observe this player on their backend server, else whether
+     * the instance's own mode does.
+     */
+    public boolean isSetToObserve() {
         Boolean set = observeOnlySet;
         return set != null ? set : CultAPI.INSTANCE.getConfigManager().isObserveOnly();
     }
@@ -2057,7 +2098,7 @@ public class CultPlayer implements GrimUser {
         }
         NetSettings.Value observe = NetworkModule.setting(NetSettings.OBSERVE, backend);
         observeOnlySet = observe.source() == NetSettings.Source.CONFIG ? null : observe.on();
-        boolean nowObserveOnly = isObserveOnly();
+        boolean nowObserveOnly = isSetToObserve();
         if (nowObserveOnly == observeOnly) return;
         observeOnly = nowObserveOnly;
         if (nowObserveOnly) getSetbackTeleportUtil().policy().observeOnlyStarted();

@@ -206,9 +206,11 @@ cloud:
 - CultAC's own checks, alerts, punishments and flag history run there as everywhere else, and cloud flags and staff
   bans the service sends still reach the player.
 - Bedrock players are announced as before.
-- A [lobby server](lobby-servers.md) is not captured either, and CultAC's checks stop there as well.
+- A backend can keep its players out itself, with `disable-cloud-checks: true` in its companion's config; see
+  [Lobby servers](lobby-servers.md).
 - `/cult reload` applies a changed list to players already on a backend: a player on a backend just listed stops
-  being captured, and one on a backend just removed starts again, marked as resumed.
+  being captured, and one on a backend just removed starts again, marked as resumed. Where
+  the companion turned CultAC's own checks off, it starts again at the player's next switch.
 - On Paper the server's own name is `proxy-id`, so the list either matches it and stops the capture on the whole
   server, or does nothing.
 

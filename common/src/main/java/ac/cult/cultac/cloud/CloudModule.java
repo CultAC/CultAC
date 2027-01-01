@@ -101,10 +101,16 @@ public final class CloudModule {
     }
 
     /**
-     * {@code player} plays on a lobby server: nothing is captured until their next play login. On the packet owner.
+     * {@code player} is on a server whose companion keeps them out of the cloud: nothing is captured until their next
+     * play login. On the packet owner.
      */
-    public static void lobbyEntered(CultPlayer player) {
-        if (loaded) CloudCapture.lobbyEntered(player);
+    public static void captureOff(CultPlayer player) {
+        if (loaded) CloudCapture.off(player);
+    }
+
+    /** Whether the cloud records {@code player} on the server they are on, as far as the config decides. Any thread. */
+    public static boolean captures(CultPlayer player) {
+        return loaded && CloudCapture.captures(player);
     }
 
     /** Staff member {@code player} joined: their staff settings in the cloud apply once read. */

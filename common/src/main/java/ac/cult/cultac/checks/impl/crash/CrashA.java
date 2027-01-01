@@ -35,8 +35,7 @@ public class CrashA extends Check implements CheckListener {
                 || Math.abs(packet.yOr(0)) > Integer.MAX_VALUE) {
             flag(); // Ban
             executeViolationSetback();
-            event.setCancelled(true);
-            player.onPacketCancel();
+            player.withholdHarmful(event);
         }
     }
 }

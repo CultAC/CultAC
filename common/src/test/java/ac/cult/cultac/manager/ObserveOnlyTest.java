@@ -573,6 +573,8 @@ class ObserveOnlyTest {
     private Restore observing(CultPlayer target, boolean observeOnly, boolean failOpen)
             throws ReflectiveOperationException {
         when(target.isObserveOnly()).thenReturn(observeOnly);
+        when(target.isSetToObserve()).thenReturn(observeOnly);
+        when(target.forwardsOriginal(any())).thenReturn(observeOnly);
         return installConfig(!observeOnly, failOpen);
     }
 

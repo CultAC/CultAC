@@ -93,8 +93,7 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
             player.checkManager
                     .getListener(ExploitC.class)
                     .flag(() -> oversizedVerbose(channelName, payload, channelList));
-            event.setCancelled(true);
-            player.onPacketCancel();
+            player.withholdHarmful(event);
             return;
         }
         boolean play = event != null && event.getPhase() == ConnectionPhase.PLAY;
@@ -141,8 +140,7 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
      */
     private void withholdLargeChannelList(byte[] payload, PacketReceiveEvent event) {
         if (event == null || payload.length <= MAX_FORWARDED_CHANNEL_LIST_BYTES) return;
-        event.setCancelled(true);
-        player.onPacketCancel();
+        player.withholdHarmful(event);
     }
 
     /** A channel the client declared it listens on. */

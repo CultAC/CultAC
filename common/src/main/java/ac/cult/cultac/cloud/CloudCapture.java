@@ -27,6 +27,7 @@ import ac.cult.cultac.cloud.intake.v3.Outcome;
 import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import ac.cult.cultac.manager.player.setback.SetbackReason;
+import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
@@ -439,6 +440,15 @@ public final class CloudCapture implements PlayerObserver {
     }
 
     /**
+     * Whether {@code player}'s packets are captured on the server they are on: the upload is configured, the client's
+     * version can be captured and no setting keeps the server out. An uplink that is down changes nothing. Any thread.
+     */
+    static boolean captures(CultPlayer player) {
+        CloudCapture capture = of(player);
+        return uplinks.enabled() && capture != null && capture.channel != null && !capture.idle;
+    }
+
+    /**
      * Makes {@code player}'s capture when it is {@linkplain #wanted wanted} and they have none, then installs it, or
      * takes it out when it is not. Any thread.
      */
@@ -720,17 +730,17 @@ public final class CloudCapture implements PlayerObserver {
     }
 
     /**
-     * {@code player} plays on a lobby server: the open segment ends, and the one after it captures nothing until their
-     * next play login. On the packet owner.
+     * {@code player} is on a server whose companion keeps them out of the cloud: the open segment ends, and the one
+     * after it captures nothing until their next play login. On the packet owner.
      */
-    static void lobbyEntered(CultPlayer player) {
+    static void off(CultPlayer player) {
         CloudCapture capture = of(player);
         Channel tapped = capture == null ? null : capture.channel;
         if (tapped == null || capture.unstreamed || !tapped.eventLoop().inEventLoop()) return;
         try {
             if (capture.segment != null) capture.startSegment(true);
         } catch (Throwable failure) {
-            capture.streamFailed("lobby", failure);
+            capture.streamFailed("off", failure);
         }
     }
 
@@ -925,7 +935,7 @@ public final class CloudCapture implements PlayerObserver {
         if (tapped == null) return;
         if (segment != null) endSegment();
         actions.forget();
-        if (!unstreamed && player.inLobby()) {
+        if (!unstreamed && (player.inLobby() || playing && companionKeepsOut())) {
             binder.abandoned(player);
             segment = uncapturedSegment(null, playing);
             idled();
@@ -972,6 +982,12 @@ public final class CloudCapture implements PlayerObserver {
                 playing);
     }
 
+    /** Whether the companion of the server the client plays on keeps it out of the cloud; none has at a login. */
+    private boolean companionKeepsOut() {
+        CultConnection connection = player.user.getCultConnection();
+        return connection != null && connection.lobby().cloudOff();
+    }
+
     /** The world's bounds as the client has them, the segment's JOIN's when it is still to be sent. */
     private void bounds(Segment started) {
         CompensatedWorld.ClientboundDimensionData dimension = player.compensatedWorld.getLastClientboundDimension();
@@ -981,8 +997,9 @@ public final class CloudCapture implements PlayerObserver {
     }
 
     /**
-     * A segment of backend {@code server}, one of {@code cloud.uncaptured-servers}, or of a lobby server, null: it
-     * holds and sends nothing, and the taps pass every packet by until the next segment starts.
+     * A segment of backend {@code server}, one of {@code cloud.uncaptured-servers}, or of one whose companion turned
+     * the capture off, null: it holds and sends nothing, and the taps pass every packet by until the next segment
+     * starts.
      */
     private static Segment uncapturedSegment(@Nullable String server, boolean resumed) {
         Segment uncaptured = new Segment();
@@ -2127,7 +2144,10 @@ public final class CloudCapture implements PlayerObserver {
         @Nullable
         String serverName;
 
-        /** Its backend is one of {@code cloud.uncaptured-servers} or a lobby server: it never joins or holds a packet. */
+        /**
+         * Its backend is one of {@code cloud.uncaptured-servers} or its companion turned the capture off: it never
+         * joins or holds a packet.
+         */
         boolean uncaptured;
 
         @Nullable

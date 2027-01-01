@@ -34,8 +34,7 @@ public class CrashI extends Check implements CheckListener {
 
         if (selectedItemIndex < -1) {
             flag(V.write(verbose()).sint(selectedItemIndex));
-            event.setCancelled(true);
-            player.onPacketCancel();
+            player.withholdHarmful(event);
         }
     }
 }

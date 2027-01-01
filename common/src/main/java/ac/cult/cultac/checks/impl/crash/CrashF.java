@@ -43,15 +43,13 @@ public class CrashF extends Check implements CheckListener {
                     .sint(button)
                     .bool(false)
                     .sint(0))) {
-                event.setCancelled(true);
-                player.onPacketCancel();
+                player.withholdHarmful(event);
             }
         } else if (windowId >= 0 && clickType == WindowClickType.SWAP && slot < 0) {
             int clickTypeId = VerboseTags.enumId(clickType);
             if (flag(
                     V.write(verbose()).uint(clickTypeId).sint(button).bool(true).sint(slot))) {
-                event.setCancelled(true);
-                player.onPacketCancel();
+                player.withholdHarmful(event);
             }
         }
     }

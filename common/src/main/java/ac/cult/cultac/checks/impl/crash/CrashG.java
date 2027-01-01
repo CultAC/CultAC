@@ -8,7 +8,9 @@ import ac.cult.cultac.checks.type.BlockPlaceCheck;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 
@@ -30,8 +32,21 @@ public class CrashG extends BlockPlaceCheck implements BlockBreakListener {
     public void rejectNegative(PacketReceiveEvent<?> event, int sequence) {
         if (sequence >= 0) return;
         flag();
-        event.setCancelled(true);
-        player.onPacketCancel();
+        player.withholdHarmful(event);
+    }
+
+    /** {@link #onBlockPlace} judges a use-on; its correction withholds nothing where the server's checks are off. */
+    @CultPacketHandler
+    public void onUseItemOn(
+            PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
+        if (packet.sequence() < 0 && player.serverChecksOff()) player.withholdHarmful(event);
+    }
+
+    /** As {@link #onUseItemOn}, for a dig {@link #onBlockBreak} judges. */
+    @CultPacketHandler
+    public void onPlayerAction(
+            PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
+        if (packet.sequence() < 0 && player.serverChecksOff()) player.withholdHarmful(event);
     }
 
     @Override
