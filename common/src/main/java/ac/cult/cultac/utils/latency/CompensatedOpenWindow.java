@@ -231,7 +231,8 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     /**
      * ClientPacketListener#handleConfigurationStart clears the level behind a ServerReconfigScreen, whose replacement
      * of a container screen sends no container_close, and the client sends no play packet until it handles the LOGIN
-     * that ends the configuration. That LOGIN leaves no container screen.
+     * that ends the configuration. That LOGIN leaves no container screen. A LOGIN sent without a configuration is
+     * {@link #closeFromLogin}'s alone.
      */
     public void onLoginSent() {
         possibleOpenWindows.clear();

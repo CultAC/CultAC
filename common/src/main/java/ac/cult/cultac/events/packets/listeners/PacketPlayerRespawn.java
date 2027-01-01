@@ -118,7 +118,6 @@ public class PacketPlayerRespawn {
         // handles transaction split between JOIN_GAME and server teleport
 
         player.packetStateData.showsDeathScreen = packet.showDeathScreen();
-        if (!player.isBedrockMovement()) player.openWindow.onLoginSent();
         final boolean interpolationOffered = ClientInterpolationOptIn.offeredAtLogin(player);
         player.interpolationOptIn.loginSent(interpolationOffered);
         if (interpolationOffered) {
@@ -126,6 +125,9 @@ public class PacketPlayerRespawn {
         }
         final boolean newJavaLocalPlayer =
                 !player.isBedrockMovement() && !player.packetStateData.javaLocalPlayerPresent;
+        // Only a reconfiguration has silenced the client: after any other LOGIN a click it sent on the container it
+        // still showed can be on its way, and closeFromLogin closes that container once the client handles the LOGIN.
+        if (newJavaLocalPlayer) player.openWindow.onLoginSent();
         event.getTasksAfterSend().add(() -> {
             if (!player.isBedrockMovement()) player.packetStateData.javaLocalPlayerPresent = true;
             // The server-view use belongs to the former player. Clear it at LOGIN send,

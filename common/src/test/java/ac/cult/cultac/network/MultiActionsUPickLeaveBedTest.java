@@ -308,6 +308,23 @@ class MultiActionsUPickLeaveBedTest {
         }
     }
 
+    /**
+     * A LOGIN sent without a configuration has silenced nothing: a click the client sent on the chest it still showed
+     * can be on its way, so the chest stays open until the client handles the LOGIN.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource(RELEASES)
+    void aLoginWithoutAReconfigurationKeepsTheChestUntilItIsHandled(String release, ClientVersion version)
+            throws Exception {
+        try (var f = chestOpen(version)) {
+            f.player.packetStateData.javaLocalPlayerPresent = true;
+            login(f);
+            assertTrue(f.player.openWindow.mustBeOpen(), "the chest closed before the client handled the login");
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(f.player.openWindow.mustBeOpen(), "the chest outlived the login");
+        }
+    }
+
     /** handlePlayerCombatKill sets a DeathScreen; its Title Screen confirm can respawn and set no screen. */
     @ParameterizedTest(name = "{0}")
     @MethodSource(RELEASES)
