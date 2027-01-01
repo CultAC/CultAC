@@ -203,6 +203,7 @@ class NetSettingsTest {
         atServer.merge(one);
         assertEquals(null, atProxy.punishes());
         assertEquals(true, atServer.punishes(), "no player of it is on a backend server");
+        assertEquals(atServer.value(PUNISH), atServer.playerValue(PUNISH, null));
         atProxy.merge(List.of(record(PUNISH, ON, "BRG_1", at + 2, B)));
         assertEquals(true, atProxy.punishes(), "back on by name");
 
@@ -383,6 +384,12 @@ class NetSettingsTest {
             doCallRealMethod().when(player).applyNetworkSettings();
             doCallRealMethod().when(player).isObserveOnly();
             doCallRealMethod().when(player).isPunishmentsPaused();
+            doCallRealMethod().when(player).isPunishmentsUndecided();
+            doCallRealMethod().when(player).lastServer();
+
+            player.applyNetworkSettings();
+            assertTrue(player.isPunishmentsUndecided());
+            assertTrue(player.isPunishmentsPaused(), "the backend that decides punishments is not known yet");
 
             when(platform.serverName()).thenReturn("BRG_1");
             player.applyNetworkSettings();
@@ -408,6 +415,11 @@ class NetSettingsTest {
             NetworkModule.playerChanged(id, "Probe", "lobby", null);
             player.applyNetworkSettings();
             assertFalse(player.isObserveOnly());
+            assertFalse(player.isPunishmentsUndecided());
+            NetworkModule.playerLeft(id);
+            when(platform.serverName()).thenReturn(null);
+            player.applyNetworkSettings();
+            assertEquals("lobby", player.lastServer(), "kept once no server has them");
 
             NetworkModule.playerConnected(id, "BRG_1");
             NetworkModule.playerLeft(id);

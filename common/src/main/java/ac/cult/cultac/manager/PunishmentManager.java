@@ -81,8 +81,8 @@ public class PunishmentManager implements ConfigReloadable {
     private final LongSupplier clock;
     private final PunishmentLedger ledger;
     private final List<PunishGroup> groups = new ArrayList<>();
-    /** The console commands of the groups as last loaded; a reload that keeps the counts keeps a same group's. */
-    private volatile Set<ParsedCommand> loaded = Set.of();
+    /** Groups allowed to run commands. A reload that keeps a group's counts keeps its state too. */
+    private volatile Set<GroupState> loaded = Set.of();
     private volatile @Nullable UUID ledgerId;
     private volatile boolean released;
     // config.yml's skip-unheld-checks as the last reload applied it.
@@ -350,8 +350,7 @@ public class PunishmentManager implements ConfigReloadable {
             read = true;
             loaded = groups.stream()
                     .filter(group -> group.punishes)
-                    .flatMap(group -> group.counting().stream())
-                    .flatMap(group -> group.commands.stream())
+                    .map(PunishGroup::commandGroup)
                     .collect(Collectors.toUnmodifiableSet());
         } finally {
             // While some group cannot be read no check stops for want of one.
@@ -941,8 +940,22 @@ public class PunishmentManager implements ConfigReloadable {
     private void dispatch(PunishGroup group, ParsedCommand command, Delivery delivery, Check check) {
         // A ban is caused by every check whose flags brought the group to it, as the window holds them now.
         List<BanCause> causes = command.bans ? causes(group) : List.of();
+        int scheduled = CONFIGS.get();
         try {
             CultAPI.INSTANCE.getScheduler().getGlobalRegionScheduler().run(CultAPI.INSTANCE.getGrimPlugin(), () -> {
+                // A released connection gets no reload, so its old groups stay loaded.
+                if (!loaded.contains(group.commandGroup())
+                        || released && scheduled != CONFIGS.get()
+                        || withheldNow(command)) {
+                    if (command.interval == 0) {
+                        holdBack(group, command);
+                        unclaim(group, command);
+                    }
+                    if (command.bans)
+                        LogUtil.warn(
+                                "A ban did not run: it is withheld now or the config changed: " + delivery.command());
+                    return;
+                }
                 boolean delivered = true;
                 try {
                     PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
@@ -1071,6 +1084,11 @@ public class PunishmentManager implements ConfigReloadable {
     /** Makes the {@code attempt} at a ban that waited, unless another try took it or it is held back by now. */
     private void again(Ban ban, int attempt) {
         if (!AGAIN.remove(ban)) return;
+        CultPlayer now = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player.getUniqueId());
+        if (now != null && now.isPunishmentsUndecided()) {
+            banAgain(ban, attempt, "the player's server is not known yet");
+            return;
+        }
         String held = heldBack(ban);
         if (held == null) {
             ban.configs.set(CONFIGS.get());
@@ -1095,13 +1113,21 @@ public class PunishmentManager implements ConfigReloadable {
 
     /** Why {@code ban}, which waited, must not be tried again; null when it may. */
     private @Nullable String heldBack(Ban ban) {
-        if (ban.configs.get() != CONFIGS.get() && (left() || !loaded.contains(ban.command)))
+        if (ban.configs.get() != CONFIGS.get() && (left() || !loaded.contains(ban.group.commandGroup())))
             return "the config changed";
+        return withheldNow(ban.command) ? "it is withheld now" : null;
+    }
+
+    /** A replacement connection has its own permissions and server. For an offline player consult their last server. */
+    private boolean withheldNow(ParsedCommand command) {
         CultPlayer now = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player.getUniqueId());
-        if (now != null && (now != player || !left())) return withheld(now, ban.command) ? "it is withheld now" : null;
+        if (now != null && now != player) return withheld(now, command);
+        if (!left()) return withheld(player, command);
         AlertSubject last = AlertSubject.of(player);
-        NetSettings.Value punish = NetworkModule.playerSetting(NetSettings.PUNISH, last.server());
-        return punish == null || !punish.on() || player.isImmune() ? "it is withheld now" : null;
+        // A kick clears the connection's server before the ban of the same flag runs.
+        String server = last.server() != null ? last.server() : player.lastServer();
+        NetSettings.Value punish = NetworkModule.playerSetting(NetSettings.PUNISH, server);
+        return punish == null || !punish.on() || player.isImmune();
     }
 
     /** A new config is loaded: a ban the one before made due is not tried again. */
@@ -1387,6 +1413,11 @@ class PunishGroup {
         boolean commands = hasCommands && punishes && mayPunish;
         if (actions && commands) return Toward.BOTH;
         return actions ? Toward.ACTIONS : commands ? Toward.COMMANDS : null;
+    }
+
+    /** The loaded group that owns the commands, including when each check counts by itself. */
+    GroupState commandGroup() {
+        return state;
     }
 
     /** The group such a flag counts in: this one, unless each check counts by itself. */

@@ -85,12 +85,11 @@ public final class ItemBehaviorRegistry {
         // PlaceOnWaterBlockItem until 26.3, PlaceOnFluidBlockItem from 26.4.
         families.put("net.minecraft.world.item.PlaceOnFluidBlockItem", new BlockItemBehavior(data, items, generalItem, obstruction, components, BlockItemBehavior.Kind.WATER_SURFACE));
         families.putAll(additionalFamilies);
+        var resolve = BehaviorRegistry.byHierarchy(families::get, null);
         for (var item : data.items()) {
-            for (String type : item.bindings().get("classHierarchy").split(",")) {
-                ItemBehavior behavior = families.get(type);
-                if (behavior != null) { byItem.put(item, behavior); break; }
-            }
-            if (!byItem.containsKey(item)) throw new IllegalArgumentException("Missing item family " + item.key());
+            ItemBehavior behavior = resolve.apply(item.bindings().get("classHierarchy"));
+            if (behavior == null) throw new IllegalArgumentException("Missing item family " + item.key());
+            byItem.put(item, behavior);
         }
     }
     public ItemBehavior behavior(ItemDefinition item) { return byItem.get(item); }

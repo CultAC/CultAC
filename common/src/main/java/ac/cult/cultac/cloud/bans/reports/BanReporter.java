@@ -173,12 +173,13 @@ public final class BanReporter {
         }
         // Until the service wants the bans, their database is left alone.
         Reply reply = ask(plugin, reader == null ? null : plugin.store());
+        if (!latest.getAsBoolean()) return 0;
         if (reply.status() == 404) {
             reader = null;
             say("");
             return UNKNOWN_WAIT;
         }
-        if (!reply.taken()) return Math.max(reply.retryMillis(), backoff());
+        if (!reply.taken()) return retry(reply);
         Asked asked = asked(reply.body());
         if (plugin == null || !asked.on()) {
             failures = 0;
@@ -197,10 +198,10 @@ public final class BanReporter {
             failures = 0;
             return asked.waitMillis();
         }
-        say(plugin.plugin() + " bans are reported");
         for (int batch = 0; batch < BATCHES_A_ROUND && latest.getAsBoolean(); batch++) {
             BanSource.Changes changes = reader.next(clock.getAsLong());
             if (changes.isEmpty()) {
+                say(plugin.plugin() + " bans are reported");
                 failures = 0;
                 return asked.waitMillis();
             }
@@ -208,12 +209,20 @@ public final class BanReporter {
             if (refused == null) {
                 refused = post("unbans", changes.unbans().stream().map(ReportedUnban::json).toList());
             }
-            if (refused != null) return Math.max(refused.retryMillis(), backoff());
+            if (!latest.getAsBoolean()) return 0;
+            if (refused != null) return retry(refused);
             reader.delivered();
+            say(plugin.plugin() + " bans are reported");
             failures = 0;
             sleep.millis(changes.size() * ROW_MILLIS);
         }
         return 0;
+    }
+
+    private long retry(Reply reply) {
+        say("Ban reports are waiting for the cloud ("
+                + (reply.status() == 0 ? "no response" : "HTTP " + reply.status()) + ")");
+        return Math.max(reply.retryMillis(), backoff());
     }
 
     private Reply ask(@Nullable BanSource plugin, @Nullable String store) throws InterruptedException {
@@ -225,17 +234,17 @@ public final class BanReporter {
     }
 
     /**
-     * Posts {@code rows} to {@code /api/v1/<list>}; null once the service took them, else its reply. A batch refused as
+     * Posts {@code rows} to {@code /api/v1/<list>}; null once taken or stopped, else the refusal. A batch refused as
      * wrong goes again in halves, so one row it can't take costs that row alone.
      */
     private @Nullable Reply post(String list, List<JsonObject> rows) throws InterruptedException {
-        if (rows.isEmpty()) return null;
+        if (rows.isEmpty() || !latest.getAsBoolean()) return null;
         JsonArray array = new JsonArray(rows.size());
         rows.forEach(array::add);
         JsonObject body = new JsonObject();
         body.add(list, array);
         Reply reply = send("POST", "/api/v1/" + list, body.toString());
-        if (reply.taken()) return null;
+        if (reply.taken() || !latest.getAsBoolean()) return null;
         if (reply.status() != 400 && reply.status() != 413) {
             LOG.warn("post", "The cloud did not take the " + list + " reported: " + reply.status(), null);
             return reply;

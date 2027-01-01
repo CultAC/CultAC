@@ -40,6 +40,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongFunction;
@@ -154,6 +155,11 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     interface Host {
         boolean online(UUID player);
 
+        /** Whether the connection whose check took the flag is still the player's current one. */
+        default boolean current(UUID player, CloudFlagCheck check) {
+            return online(player);
+        }
+
         /**
          * Runs {@code flag} with {@code player}'s check of {@code type} on the player's packet thread; false when the
          * player or the check is not here to take it.
@@ -186,8 +192,9 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
      *
      * @param applies whether the flag concerned them at all
      * @param withheld why this server bans them for nothing, by what they were when they left; null when it does
+     * @param current whether this is still their last quit and its server still allows punishments
      */
-    record Away(Subject subject, boolean applies, @Nullable String withheld) {}
+    record Away(Subject subject, boolean applies, @Nullable String withheld, BooleanSupplier current) {}
 
     private final Host host;
     private final Pace<UUID> pace;
@@ -328,22 +335,22 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         AtomicReference<Subject> banned = new AtomicReference<>();
         AtomicReference<String> withheld = new AtomicReference<>();
         AtomicReference<String> filled = new AtomicReference<>();
-        CompletableFuture<Boolean> raised = new CompletableFuture<>();
+        CompletableFuture<CloudFlagCheck> raised = new CompletableFuture<>();
         AtomicBoolean started = new AtomicBoolean();
         AtomicBoolean refused = new AtomicBoolean();
         after(RAISE_TIMEOUT.toSeconds()).execute(() -> {
-            if (started.compareAndSet(false, true)) raised.complete(false);
+            if (started.compareAndSet(false, true)) raised.complete(null);
         });
         boolean queued;
         try {
             queued = latest()
                     && host.schedule(flag.player(), type, check -> {
                         if (!whileLatest(() -> started.compareAndSet(false, true))) {
-                            raised.complete(false);
+                            raised.complete(null);
                             return;
                         }
-                        if (!host.online(flag.player())) {
-                            raised.complete(false);
+                        if (!host.current(flag.player(), check)) {
+                            raised.complete(null);
                             return;
                         }
                         try {
@@ -353,13 +360,13 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                                 if (subject != null) withheld.set(withheld(check, flag, subject));
                                 if (subject != null && command != null && withheld.get() == null)
                                     filled.set(subject.fill(command));
-                                raised.complete(subject != null);
+                                raised.complete(subject == null ? null : check);
                                 return;
                             }
                             CloudCause cause = flag.cause();
                             List<String> suspected = flag.categories();
                             refused.set(!(cause == null ? check.raise(suspected) : check.raise(cause, suspected)));
-                            raised.complete(true);
+                            raised.complete(check);
                         } catch (RuntimeException | Error failure) {
                             raised.completeExceptionally(failure);
                             throw failure;
@@ -371,13 +378,13 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             queued = true;
             raised.completeExceptionally(failure);
         }
-        if (!queued && started.compareAndSet(false, true)) raised.complete(false);
-        return raised.handle((done, error) -> {
+        if (!queued && started.compareAndSet(false, true)) raised.complete(null);
+        return raised.handle((check, error) -> {
                     if (error != null) {
                         problem("raise", "Cloud flags: raising a flag failed: " + error);
                         return report(flag, false, FAILED);
                     }
-                    if (!done) {
+                    if (check == null) {
                         release(flag);
                         LogUtil.info("Cloud flag " + flag.id() + " was not raised: the player left, or CultAC stopped"
                                 + " or reloaded; it can be claimed again once its lease runs out");
@@ -385,7 +392,14 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                     }
                     if (refused.get()) return report(flag, false, REFUSED);
                     if (!flag.banned()) return report(flag, true, RAISED);
-                    return withheld.get() == null ? ban(flag, banned.get(), filled.get()) : report(flag, true, withheld.get());
+                    if (withheld.get() != null) return report(flag, true, withheld.get());
+                    return ban(
+                            flag,
+                            banned.get(),
+                            filled.get(),
+                            () -> host.current(flag.player(), check)
+                                    ? check.withheld() == null
+                                    : !host.online(flag.player()) && bansAway(flag, type));
                 })
                 .thenCompose(Function.identity());
     }
@@ -408,25 +422,43 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         }
     }
 
+    /** Whether this server still bans the player, who is gone, by what they were when they left. */
+    private boolean bansAway(Flag flag, Class<? extends CloudFlagCheck> type) {
+        Away away = host.away(flag, type);
+        return away != null
+                && away.applies()
+                && away.withheld() == null
+                && away.current().getAsBoolean();
+    }
+
     private CompletableFuture<Void> ban(Flag flag, Away away) {
         if (!away.applies()) return report(flag, true, EXEMPT);
         if (away.withheld() != null) {
             tell(away.subject(), () -> away.subject().withheld(away.withheld()));
             return report(flag, true, WITHHELD + away.withheld());
         }
-        return ban(flag, away.subject(), away.subject().fill(command));
+        return ban(
+                flag,
+                away.subject(),
+                away.subject().fill(command),
+                () -> !host.online(flag.player()) && away.current().getAsBoolean());
     }
 
-    private CompletableFuture<Void> ban(Flag flag, Subject subject, @Nullable String filled) {
+    private CompletableFuture<Void> ban(
+            Flag flag, Subject subject, @Nullable String filled, BooleanSupplier eligible) {
         return (filled == null
                         ? CompletableFuture.completedFuture(BanRunner.Ran.not(NO_COMMAND))
-                        : bans.run(filled, flag.player(), BAN_TIMEOUT, this::whileLatest))
+                        : bans.run(
+                                filled,
+                                flag.player(),
+                                BAN_TIMEOUT,
+                                action -> eligible.getAsBoolean() && whileLatest(action)))
                 .thenCompose(ran -> {
                     if (ran == null) {
                         release(flag);
                         LogUtil.info(
                                 "The cloud ban of " + subject.name() + " was not run: no server can take its command"
-                                        + " now, or CultAC stopped or reloaded; it can be"
+                                        + " now, the player or the punishments changed, or CultAC stopped or reloaded; it can be"
                                         + " claimed again once its lease runs out");
                         return CompletableFuture.completedFuture(null);
                     }
@@ -520,6 +552,12 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         }
 
         @Override
+        public boolean current(UUID player, CloudFlagCheck check) {
+            CultPlayer cult = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player);
+            return cult != null && cult == check.getPlayer() && !cult.user.getCultConnection().disconnected();
+        }
+
+        @Override
         public boolean schedule(UUID player, Class<? extends CloudFlagCheck> type, Consumer<CloudFlagCheck> flag) {
             CultPlayer cult = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player);
             return cult != null && !cult.user.getCultConnection().disconnected() && schedule(cult, type, flag);
@@ -569,7 +607,11 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             boolean applies = check != null
                     && (flag.cause() == null
                             || !CloudFlagCheck.isOff(flag.cause(), PunishmentManager::isCloudCheckOffNow));
-            return new Away(subject, applies, CloudFlagCheck.withheld(false, left.immune()));
+            return new Away(
+                    subject,
+                    applies,
+                    CloudFlagCheck.withheld(false, left.immune()),
+                    () -> LEFT.get(flag.player()) == left && bans(left));
         }
 
         /** A player whose staff lines {@code notice} has, and whose name and values {@code filled} puts into a command. */

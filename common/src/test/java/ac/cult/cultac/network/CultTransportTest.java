@@ -40,6 +40,28 @@ class CultTransportTest {
         assertNotNull(CultAPI.INSTANCE.getConfigManager());
     }
 
+    @Test
+    void cachedDelimiterOwnsOnlyTheSpaceItsEncodingNeeds() {
+        try (var f = new Fixture(true)) {
+            var packets = f.connection.packets();
+            var allocator = UnpooledByteBufAllocator.DEFAULT;
+            ByteBuf first = packets.encodeBundleDelimiter(PLAY, allocator, f.connection);
+            try {
+                ByteBuf cached = packets.encodeBundleDelimiter(PLAY, allocator, f.connection);
+                try {
+                    assertEquals(first, cached);
+                    assertEquals(first.readableBytes(), cached.capacity());
+                    cached.setByte(0, cached.getByte(0) ^ 1);
+                    assertNotEquals(first, cached);
+                } finally {
+                    cached.release();
+                }
+            } finally {
+                first.release();
+            }
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true"})
     void aFailedHandoffClosesTheConnectionOnlyWhenNotFailingOpen(boolean observeOnly, boolean failOpen)
