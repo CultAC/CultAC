@@ -1052,7 +1052,7 @@ public class CompensatedEntities {
                     default -> false;
                 };
         // An earlier aiStep's setSprinting(false) may have removed whichever modifier the client held.
-        boolean withNone = state.clearedPossible() && held != null;
+        boolean withNone = (state.clearedPossible() || state.mayStartLate()) && held != null;
         if (!withCanonical || SPRINTING_SPEED_MODIFIER.equals(held)) {
             return withNone ? new double[] {current, getPlayerMovementSpeed()} : new double[] {current};
         }

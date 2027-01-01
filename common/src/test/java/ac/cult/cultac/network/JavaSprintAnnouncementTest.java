@@ -346,6 +346,47 @@ class JavaSprintAnnouncementTest {
         return check;
     }
 
+    /**
+     * A mod that sets the sprint flag after LocalPlayer#aiStep leaves that tick's travel at walking speed. The tick that
+     * starts a sprint moves at exactly that speed or at the sprint's, and the next one at the sprint's alone.
+     */
+    @Test
+    void aSprintMayTakeEffectOneTickLateAndNoFasterThanAWalk() throws Exception {
+        for (boolean serverCleared : new boolean[] {false, true}) {
+            assertTrue(sprintStart(serverCleared, WALK), "walking, server cleared: " + serverCleared);
+            assertTrue(sprintStart(serverCleared, SPRINT), "sprinting, server cleared: " + serverCleared);
+            assertTrue(sprintStart(serverCleared, WALK, SPRINT, SPRINT), "one tick late: " + serverCleared);
+            assertFalse(sprintStart(serverCleared, WALK, WALK), "two ticks late: " + serverCleared);
+            assertFalse(sprintStart(serverCleared, WALK * 1.01F), "above a walk: " + serverCleared);
+            assertFalse(sprintStart(serverCleared, SPRINT * 0.99F), "below a sprint: " + serverCleared);
+            assertFalse(sprintStart(serverCleared, SPRINT * 1.01F), "above a sprint: " + serverCleared);
+        }
+    }
+
+    /** Whether ground ticks at {@code speeds}, the first of which starts the sprint, all pass. */
+    private static boolean sprintStart(boolean serverCleared, float... speeds) throws Exception {
+        try (var f = fixture()) {
+            var keys = new ServerboundPlayerInput(true, false, false, false, false, false, true);
+            f.input(keys);
+            Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
+            Vec3 velocity = Vec3.ZERO;
+            command(f, PlayerCommandAction.START_SPRINTING);
+            if (serverCleared) {
+                velocity = ClientMoveInput.of(f, keys, 1.0F, SPRINT, 0.0F);
+                at = at.add(velocity.x, 0.0, velocity.z);
+                assertTrue(exact(f.tick(at, true)), "the sprint the server clears");
+                sharedFlags(f, (byte) 0, true);
+            }
+            for (float speed : speeds) {
+                velocity = new Vec3(velocity.x * GROUND_FRICTION, 0.0, velocity.z * GROUND_FRICTION)
+                        .add(ClientMoveInput.of(f, keys, 1.0F, speed, 0.0F));
+                at = at.add(velocity.x, 0.0, velocity.z);
+                if (!exact(f.tick(at, true))) return false;
+            }
+            return true;
+        }
+    }
+
     private static JavaTickFixture fixture() throws Exception {
         var f = new JavaTickFixture();
         f.player.xRot = 0.0F;

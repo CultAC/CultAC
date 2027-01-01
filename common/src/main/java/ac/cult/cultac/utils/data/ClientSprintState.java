@@ -37,6 +37,9 @@ public final class ClientSprintState {
     // An aiStep since the latest certain event may have removed the modifier. Only certain events end it, so a restore
     // keeps it.
     private boolean clearedPossible;
+    // This tick set the flag, and not after an attack cleared it. A mod that sets it after LocalPlayer#aiStep leaves this
+    // tick's travel without the modifier.
+    private boolean mayStartLate;
     private boolean sprintResetThisTick;
     private boolean flagUncertain;
     private boolean flagBeforeAiStep;
@@ -249,6 +252,11 @@ public final class ClientSprintState {
         return clearedPossible;
     }
 
+    /** Whether this tick may travel at walking speed although it started the sprint: slower than the client's own. */
+    public boolean mayStartLate() {
+        return mayStartLate;
+    }
+
     private void onCertainEvent() {
         canonicalPossible = false;
         resetOutcomePending = false;
@@ -276,12 +284,14 @@ public final class ClientSprintState {
             startAnnounced = false;
             stoppedThisTick = stopAnnounced;
             stopAnnounced = false;
+            mayStartLate = false;
             aiStepReconciled = true;
         }
         // An attack reset that aiStep re-sprinted re-added the modifier.
         if (flag != sprinting) {
             modifier = sprinting ? CompensatedEntities.SPRINTING_SPEED_MODIFIER : null;
             onCertainEvent();
+            mayStartLate = sprinting && !sprintResetThisTick;
         } else if (sprintResetThisTick && sprinting) {
             // Only a possible reset leaves the flag: Player#attack resets only after damage and positive knockback.
             resetOutcomePending = !CompensatedEntities.SPRINTING_SPEED_MODIFIER.equals(modifier);
@@ -409,6 +419,7 @@ public final class ClientSprintState {
         startReported = false;
         startAnnounced = false;
         startedThisTick = false;
+        mayStartLate = false;
         stopAnnounced = false;
         stoppedThisTick = false;
         startSinceTickEnd = false;
