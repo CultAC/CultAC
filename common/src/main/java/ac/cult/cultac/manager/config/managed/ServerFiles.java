@@ -50,7 +50,7 @@ public final class ServerFiles {
     static final String PUNISHMENTS = "punishments";
 
     /** The settings staff switch too, beside a check's {@code on:}. */
-    private static final Set<String> SWITCHES = Set.of(
+    static final Set<String> SWITCHES = Set.of(
             BaseConfigManager.DORMANT_KEY, BaseConfigManager.OBSERVE_ONLY_KEY, BaseConfigManager.PAUSE_PUNISHMENTS_KEY);
 
     private static final String COMMANDS_KEY = "cloud.remote-config-commands";
@@ -178,6 +178,15 @@ public final class ServerFiles {
             case "false", "no", "off", "0" -> false;
             default -> null;
         };
+    }
+
+    /** Reads a local switch as the running config does. Only an absent switch takes its default. */
+    public static boolean localSwitch(Map<?, ?> values, String key) {
+        if (!values.containsKey(key)) return false;
+        Object raw = values.get(key);
+        Boolean pause = raw instanceof Boolean || raw instanceof String || raw instanceof Number ? flag(raw) : null;
+        if (pause == null) throw new IllegalStateException(key + " in config.yml must be true or false");
+        return pause;
     }
 
     private static Object whole(double number) {

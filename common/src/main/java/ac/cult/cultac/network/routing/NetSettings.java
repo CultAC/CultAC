@@ -444,7 +444,7 @@ public final class NetSettings {
      */
     public @Nullable Value playerValue(String key, @Nullable String backend) {
         View current = view();
-        if (backend == null
+        if (backend == null && service.proxy()
                 && (backendScoped(current, key)
                         || key.equals(PUNISH) && current.of(APART).isEmpty() && backendScoped(current, OBSERVE)))
             return null;
@@ -473,10 +473,11 @@ public final class NetSettings {
      */
     private boolean backendScoped(View current, String key) {
         NetCommands.Options accepted = options;
-        if (!accepted.enabled() || !accepted.accept().contains(command(key))) return false;
+        if (!accepted.enabled() || !key.equals(PUNISH) && !accepted.accept().contains(command(key))) return false;
         String self = service.instanceId();
         boolean proxy = service.proxy();
         for (Entry entry : current.of(key)) {
+            if (key.equals(PUNISH) && punish(entry.record(), accepted.accept()) == null) continue;
             if (older(entry, key) || entry.target().instanceWide(self, proxy)) return false;
             for (Term term : entry.target().terms()) {
                 if (term.kind() == Term.Kind.NAME) return true;

@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -227,11 +228,17 @@ public final class RevisionStore {
         dropLeftovers();
         try {
             String saved = Files.readString(file);
-            Revision.read(saved);
+            Revision revision = Revision.read(saved);
+            // Dropping a malformed switch as an unsupported setting could restore the file's ban commands.
+            for (String key : ServerFiles.SWITCHES) {
+                Object value = revision.values().get(key);
+                if (value != null && !(value instanceof Boolean))
+                    throw new IllegalArgumentException(key + " is not a switch");
+            }
             return saved;
-        } catch (NoSuchFileException none) {
-            return NONE;
         } catch (IOException | RuntimeException unreadable) {
+            if (unreadable instanceof NoSuchFileException && Files.notExists(file, LinkOption.NOFOLLOW_LINKS))
+                return NONE;
             LogUtil.warn(
                     "Cloud config: cannot read " + FILE + " (" + unreadable.getMessage() + "). This server runs its"
                             + " own files without the commands of punishments.yml until the cloud service answers");
