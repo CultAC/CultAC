@@ -21,6 +21,7 @@ import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.anticheat.PlayerDataManager;
 import ac.grim.grimac.api.config.ConfigManager;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
@@ -406,6 +407,39 @@ class PunishmentThresholdsTest {
             later.removeFirst().run();
             assertEquals(0, later.size());
             verify(server, times(attempts + 3)).runCommand(any(), anyString(), any());
+        }
+    }
+
+    @Test
+    void aBanTriedWhileThePlayerRejoinsWaitsForTheirServer() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(id);
+        CultPlayer back = mock(CultPlayer.class);
+        PlayerDataManager players = mock(PlayerDataManager.class);
+        Field field = CultAPI.class.getDeclaredField("playerDataManager");
+        field.setAccessible(true);
+        Object original = field.get(CultAPI.INSTANCE);
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            field.set(CultAPI.INSTANCE, players);
+            routed(true, new CommandOutcome(false, "did not run on arena-1", true));
+            connected(false);
+            flag(punishments("1:0 ban probe"));
+            verify(server, times(1)).runCommand(any(), anyString(), any());
+
+            when(players.getPlayer(id)).thenReturn(back);
+            when(back.isPunishmentsUndecided()).thenReturn(true);
+            when(back.isPunishmentsPaused()).thenReturn(true);
+            routed(true, new CommandOutcome(true, "ran on arena-1"));
+            later.removeFirst().run();
+            verify(server, times(1)).runCommand(any(), anyString(), any());
+
+            when(back.isPunishmentsUndecided()).thenReturn(false);
+            when(back.isPunishmentsPaused()).thenReturn(false);
+            later.removeFirst().run();
+            verify(server, times(2)).runCommand(any(), anyString(), any());
+            assertEquals(0, later.size());
+        } finally {
+            field.set(CultAPI.INSTANCE, original);
         }
     }
 

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -102,6 +103,34 @@ class RunningBansTest {
         RunningBans restarted = new RunningBans(() -> List.copyOf(running), file);
         assertEquals(List.of("b"), take(restarted, 10_000 + MINUTE).bans().stream().map(ReportedBan::id).toList());
         assertEquals(List.of("a"), take(restarted, 10_000 + 2 * MINUTE).unbans().stream().map(ReportedUnban::id).toList());
+    }
+
+    @Test
+    void aFailedSaveIsRetriedEvenIfTheListDoesNotChange(@TempDir Path folder) throws Exception {
+        Path file = folder.resolve("later/kept.json");
+        running.add(ban("a", null, null));
+        RunningBans reporting = new RunningBans(() -> List.copyOf(running), file);
+        assertEquals(1, take(reporting, 10_000).size());
+        Files.createDirectory(file.getParent());
+        assertTrue(take(reporting, 10_000 + MINUTE).isEmpty());
+
+        running.clear();
+        RunningBans restarted = new RunningBans(() -> List.copyOf(running), file);
+        assertTrue(take(restarted, 10_000 + 2 * MINUTE).isEmpty());
+        assertEquals(List.of("a"), take(restarted, 10_000 + 3 * MINUTE).unbans().stream()
+                .map(ReportedUnban::id).toList());
+    }
+
+    @Test
+    void takeoverReportsARestoredBanAfterAnEditWhileFollowing() throws Exception {
+        ReportedBan original = ban("a", null, "One");
+        running.add(original);
+        assertEquals(List.of(original), take(bans, 10_000).bans());
+        running.set(0, ban("a", 10 * MINUTE, "Two"));
+        bans.follow(10_000 + MINUTE);
+        running.set(0, original);
+        assertEquals(List.of(original), take(bans, 10_000 + 2 * MINUTE).bans());
+        assertTrue(take(bans, 10_000 + 3 * MINUTE).isEmpty());
     }
 
     @Test

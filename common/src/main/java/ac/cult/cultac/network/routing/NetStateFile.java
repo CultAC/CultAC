@@ -7,6 +7,7 @@ import static ac.cult.cultac.manager.config.BaseConfigManager.PAUSE_PUNISHMENTS_
 
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.manager.config.managed.ServerFiles;
 import ac.cult.cultac.manager.config.update.CultConfigSpecs;
 import ac.cult.cultac.manager.config.update.ConfigPatcher;
 import ac.cult.cultac.manager.config.update.ConfigPatcher.NodePosition;
@@ -159,12 +160,15 @@ final class NetStateFile {
      * at its default, {@code checks-off} by stable key.
      */
     static Map<String, Object> readConfig(Path config) throws IOException {
-        Object loaded = new Yaml().load(Files.readString(config, StandardCharsets.UTF_8));
-        Map<?, ?> values = loaded instanceof Map<?, ?> map ? map : Map.of();
+        String text = Files.readString(config, StandardCharsets.UTF_8);
+        Object loaded = new Yaml().load(text);
+        if (loaded == null && !text.isBlank()) loaded = Map.of();
+        if (!(loaded instanceof Map<?, ?> values))
+            throw new IOException("config.yml must contain a mapping of settings");
         return NetSettings.config(
-                Boolean.TRUE.equals(values.get(DORMANT_KEY)),
-                Boolean.TRUE.equals(values.get(OBSERVE_ONLY_KEY)),
-                Boolean.TRUE.equals(values.get(PAUSE_PUNISHMENTS_KEY)),
+                ServerFiles.localSwitch(values, DORMANT_KEY),
+                ServerFiles.localSwitch(values, OBSERVE_ONLY_KEY),
+                ServerFiles.localSwitch(values, PAUSE_PUNISHMENTS_KEY),
                 values.get(CHECKS_OFF_KEY) instanceof List<?> listed
                         ? BaseConfigManager.checkKeys(listed, CHECKS_OFF_KEY)
                         : List.of());

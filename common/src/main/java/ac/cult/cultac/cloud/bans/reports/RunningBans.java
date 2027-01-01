@@ -1,5 +1,6 @@
 package ac.cult.cultac.cloud.bans.reports;
 
+import ac.cult.cultac.utils.anticheat.LogThrottle;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -26,6 +27,8 @@ import org.jetbrains.annotations.Nullable;
  * running are kept in {@code file}, so an unban while the server was down is still seen.
  */
 final class RunningBans implements BanSource.Reader {
+    private static final LogThrottle LOG = new LogThrottle();
+
     /** A plugin's running player bans. */
     interface Running {
         List<ReportedBan> read() throws Exception;
@@ -53,6 +56,7 @@ final class RunningBans implements BanSource.Reader {
     private final Map<String, ReportedUnban> lifted = new LinkedHashMap<>();
 
     private long followed = Long.MIN_VALUE;
+    private boolean unsaved;
 
     private List<ReportedBan> bans = List.of();
     private List<ReportedUnban> unbans = List.of();
@@ -74,6 +78,7 @@ final class RunningBans implements BanSource.Reader {
             pace.read(now, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             compare(running, now);
             unbans.addAll(lifted.values());
+            if (unsaved && bans.isEmpty() && unbans.isEmpty()) save();
         }
         last = new BanSource.Changes(
                 List.copyOf(bans.subList(0, Math.min(BanSource.MOST, bans.size()))),
@@ -91,7 +96,11 @@ final class RunningBans implements BanSource.Reader {
             lifted.put(unban.id(), unban);
             reported.remove(unban.id());
         }
-        for (ReportedBan ban : bans) reported.put(ban.id(), new Kept(ban.player(), ban.end()));
+        for (ReportedBan ban : bans) {
+            // Another reporter may have sent the edit, even if the ban changes back before we take over.
+            sent.remove(ban.id());
+            reported.put(ban.id(), new Kept(ban.player(), ban.end()));
+        }
         bans = List.of();
         unbans = List.of();
         last = BanSource.Changes.NONE;
@@ -175,8 +184,10 @@ final class RunningBans implements BanSource.Reader {
             Path next = file.resolveSibling(file.getFileName() + ".new");
             Files.write(next, rows.toString().getBytes(StandardCharsets.UTF_8));
             Files.move(next, file, StandardCopyOption.REPLACE_EXISTING);
+            unsaved = false;
         } catch (IOException unwritable) {
-            // An unban while the server is down is then missed; the next save may work.
+            unsaved = true;
+            LOG.warn("save", "Cannot save reported bans to " + file + ". Retrying on the next read", unwritable);
         }
     }
 }

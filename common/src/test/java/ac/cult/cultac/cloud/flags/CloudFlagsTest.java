@@ -143,10 +143,14 @@ class CloudFlagsTest {
 
         @Override
         public CloudFlags.Away away(CloudFlags.Flag flag, Class<? extends CloudFlagCheck> type) {
-            return left == null
+            String quit = left;
+            return quit == null
                     ? null
                     : new CloudFlags.Away(
-                            new Banned(flag), !refusing.contains(flag.player()), left.isEmpty() ? null : left);
+                            new Banned(flag),
+                            !refusing.contains(flag.player()),
+                            quit.isEmpty() ? null : quit,
+                            () -> quit.equals(left));
         }
     };
 
@@ -1173,6 +1177,68 @@ class CloudFlagsTest {
         assertTrue(result.contains("\"retry\":true"), result);
         stalled.forEach(Runnable::run);
         assertEquals(List.of(), ran);
+    }
+
+    @Test
+    void aBanStillWaitingWhenPunishmentsPauseIsLetGo() throws Exception {
+        command = BAN;
+        stalls = true;
+        online.add(PLAYER);
+        pending(ban());
+        CompletableFuture<Long> round = flags().pollOnce();
+        waitFor(() -> !stalled.isEmpty());
+        when(accepted.withheld()).thenReturn("punishments are off");
+        stalled.forEach(Runnable::run);
+        round.get(60, TimeUnit.SECONDS);
+        assertEquals(List.of(), ran);
+        assertEquals(List.of(), results());
+        assertFalse(handled.contains(FLAG));
+    }
+
+    @Test
+    void aPlayerWhoQuitsAsTheirBanWaitsIsStillBanned() throws Exception {
+        command = BAN;
+        stalls = true;
+        online.add(PLAYER);
+        pending(ban());
+        CompletableFuture<Long> round = flags().pollOnce();
+        waitFor(() -> !stalled.isEmpty());
+        left = "";
+        online.remove(PLAYER);
+        stalled.forEach(Runnable::run);
+        round.get(60, TimeUnit.SECONDS);
+        assertEquals(1, ran.size());
+    }
+
+    @Test
+    void anOfflineBanCannotUseTheOldPermissionsAfterARejoin() throws Exception {
+        command = BAN;
+        stalls = true;
+        left = "";
+        pending(awayBan());
+        CompletableFuture<Long> round = flags().pollOnce();
+        waitFor(() -> !stalled.isEmpty());
+        online.add(PLAYER);
+        when(accepted.withheld()).thenReturn("the player has cult.immune");
+        stalled.forEach(Runnable::run);
+        round.get(60, TimeUnit.SECONDS);
+        assertEquals(List.of(), ran);
+        assertFalse(handled.contains(FLAG));
+    }
+
+    @Test
+    void aNewQuitReplacesThePermissionsOfAnOfflineBanWaitingForDispatch() throws Exception {
+        command = BAN;
+        stalls = true;
+        left = "";
+        pending(awayBan());
+        CompletableFuture<Long> round = flags().pollOnce();
+        waitFor(() -> !stalled.isEmpty());
+        left = "the player has cult.immune";
+        stalled.forEach(Runnable::run);
+        round.get(60, TimeUnit.SECONDS);
+        assertEquals(List.of(), ran);
+        assertFalse(handled.contains(FLAG));
     }
 
     @Test

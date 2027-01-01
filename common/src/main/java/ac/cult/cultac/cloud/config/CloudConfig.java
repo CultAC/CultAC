@@ -343,6 +343,11 @@ public final class CloudConfig {
         try {
             JsonObject answer = JsonParser.parseString(body).getAsJsonObject();
             JsonElement config = answer.get("config");
+            JsonElement enabled = answer.get("enabled");
+            // A legacy poll may carry only its interval. A managed reply names the config, even when it is null.
+            if (enabled != null
+                    && (!(enabled instanceof JsonPrimitive on) || !on.isBoolean() || on.getAsBoolean() && config == null))
+                return null;
             boolean whole = answer.get("pollSeconds") instanceof JsonPrimitive seconds
                     && seconds.isNumber()
                     && (config == null || config.isJsonNull() || config.isJsonObject());

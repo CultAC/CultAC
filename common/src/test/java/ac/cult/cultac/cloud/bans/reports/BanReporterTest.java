@@ -36,6 +36,8 @@ class BanReporterTest {
     private volatile int askStatus = 200;
     private volatile int postStatus = 202;
     private volatile String refusedId;
+    private volatile boolean latest = true;
+    private volatile String stopAt;
     private final List<String> said = new ArrayList<>();
     private int opened;
     private int followed;
@@ -87,6 +89,7 @@ class BanReporterTest {
                 calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
                 keys.add(exchange.getRequestHeaders().getFirst("Authorization"));
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                if (exchange.getRequestURI().getPath().equals(stopAt)) latest = false;
                 if (exchange.getRequestMethod().equals("GET")) {
                     byte[] answer = asked.getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(askStatus, answer.length);
@@ -118,7 +121,7 @@ class BanReporterTest {
     private BanReporter reporter(BanSource from) {
         CloudSettings settings = new CloudSettings(
                 "http://127.0.0.1:" + http.getAddress().getPort(), "key", "{server}", "test", List.of(5), false);
-        return new BanReporter(settings, "sky.1", () -> from, () -> 10_000, waits::add, () -> true, said::add);
+        return new BanReporter(settings, "sky.1", () -> from, () -> 10_000, waits::add, () -> latest, said::add);
     }
 
     @AfterEach
@@ -128,6 +131,36 @@ class BanReporterTest {
 
     private static ReportedBan ban(String id) {
         return new ReportedBan(id, new UUID(0, 1), "Steve", 1_000, null, "Cheating", null, null);
+    }
+
+    @Test
+    void stoppingDuringTheAskLeavesTheDatabaseAlone() throws Exception {
+        stopAt = "/api/v1/bans/reporting";
+        reporter.round();
+        assertEquals(0, opened);
+    }
+
+    @Test
+    void stoppingWhilePostingBansDoesNotSendUnbansOrAdvanceTheReader() throws Exception {
+        open();
+        bans.add(ban("a"));
+        unbans.add(new ReportedUnban("a", new UUID(0, 1), 2_000, null, null));
+        stopAt = "/api/v1/bans";
+        reporter.round();
+        assertEquals(List.of("bans a"), taken);
+        assertEquals(1, unbans.size());
+    }
+
+    @Test
+    void stoppingWhileABatchIsRefusedDoesNotSendItsHalves() throws Exception {
+        open();
+        bans.add(ban("a"));
+        bans.add(ban("b"));
+        refusedId = "b";
+        stopAt = "/api/v1/bans";
+        reporter.round();
+        assertEquals(2, calls.size());
+        assertEquals(2, bans.size());
     }
 
     @Test
@@ -142,6 +175,32 @@ class BanReporterTest {
         assertEquals(MINUTE, reporter.round());
         assertEquals(1, opened);
         assertEquals("Lite Bans bans are reported", said.getLast());
+    }
+
+    @Test
+    void statusReflectsAnUnansweredPollAndRecovers() throws Exception {
+        open();
+        reporter.round();
+        assertEquals("Lite Bans bans are reported", said.getLast());
+        askStatus = 503;
+        assertEquals(MINUTE, reporter.round());
+        assertTrue(said.getLast().contains("HTTP 503"), said.getLast());
+        askStatus = 200;
+        reporter.round();
+        assertEquals("Lite Bans bans are reported", said.getLast());
+    }
+
+    @Test
+    void statusDoesNotClaimSuccessWhileABatchIsWaiting() throws Exception {
+        open();
+        bans.add(ban("a"));
+        postStatus = 429;
+        assertEquals(90_000, reporter.round());
+        assertTrue(said.getLast().contains("HTTP 429"), said.getLast());
+        postStatus = 202;
+        reporter.round();
+        assertEquals("Lite Bans bans are reported", said.getLast());
+        assertEquals(List.of("bans a"), taken);
     }
 
     @Test
