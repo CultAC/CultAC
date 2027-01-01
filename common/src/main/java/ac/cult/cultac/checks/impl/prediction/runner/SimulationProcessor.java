@@ -958,8 +958,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.stopFlyingAfterTravel();
         }
         // Foreign entities' piston moves also follow the player's travel, including deferred idle prediction.
-        if (!this.player.isBedrockMovement())
+        if (!this.player.isBedrockMovement()) {
             this.player.compensatedEntities.fishingPulls.finishClientTick(this.player);
+            this.player.compensatedWorld.finishProjectileHits();
+        }
         JavaRemoteBlockEntityPass.tick(this.player);
         this.player.checkManager.getDebugHandler().onClientTickEnd(this.validPlayerStartingVels);
     }

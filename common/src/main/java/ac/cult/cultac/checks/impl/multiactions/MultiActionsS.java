@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.FormerName;
 import ac.cult.cultac.checks.type.DecodedPacketReceiveListener;
 import ac.cult.cultac.checks.type.LegacyPacketEventSemantics;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.*;
 import ac.cult.cultac.protocol.value.Hand;
@@ -87,7 +88,8 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
                 || click.clickType() == WindowClickType.SWAP
                 || allowThrow && click.clickType() == WindowClickType.THROW) && player.getInventory().hasHoneyResult()) {
             int drops = player.getInventory().honeyResultDrops(click);
-            if (drops > 0) return mainHand && count == drops;
+            if (drops > 0 && mainHand && count == drops) return true;
+            if (drops > 0 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) return false;
         }
         if (count != 1) return false;
         return switch (click.clickType()) {

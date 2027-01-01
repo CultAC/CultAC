@@ -1608,6 +1608,10 @@ public class CompensatedEntities {
                 || typeKey.equals("minecraft:item_frame")
                 || typeKey.equals("minecraft:glow_item_frame"))
             return new PacketEntityHanging(player, entityID, entityType, position, data, typeKey);
+        if ((typeKey.equals("minecraft:arrow") || typeKey.equals("minecraft:spectral_arrow"))
+                && data == player.entityID && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11))
+            return new PacketEntityArrow(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:cat")) return new PacketEntityCat(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:player")) return new PacketEntityPlayer(player, entityID, entityType, position);
         if (!player.isBedrockMovement() && entityType == EntityTypeIds.PUFFERFISH)
@@ -1872,6 +1876,9 @@ public class CompensatedEntities {
         }
         var modelType = EntityTypeUtil.modelType(entity.type);
         if (modelType != null && modelType.has(EntityTypes.ARROW)) {
+            if (entity instanceof PacketEntityArrow arrow
+                    && WatchableIndexUtil.value(watchableObjects, 8) instanceof Byte flags)
+                arrow.noPhysics = (flags & 2) != 0;
             if (WatchableIndexUtil.value(watchableObjects, 10) instanceof Boolean value)
                 entity.actionArrowInGround = value;
         }

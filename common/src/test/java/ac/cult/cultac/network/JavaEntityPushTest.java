@@ -28,6 +28,7 @@ import ac.cult.cultac.network.packet.EntityPositionPath;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
@@ -59,10 +60,12 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 /** ClientLevel#tickEntities order: an entity ticking before the player pushes this travel, one after it the next. */
 class JavaEntityPushTest {
@@ -1746,5 +1749,48 @@ class JavaEntityPushTest {
         timer.setEnabled(false);
         f.resetTimerBalances();
         assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
+    }
+
+    /**
+     * A passenger Rot proves that ClientLevel ticked the shared vehicle, even before its column is available.
+     * The other player takes the same ride tick. After the local player drops, the rider steps a third of
+     * the way from the last seat to the position the server sends, then pushes before being seated again.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aPassengerRotationProvesTheOtherPlayersRideTick(boolean nested) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            f.trackDisplays(true);
+            f.place(START, Vec3.ZERO);
+            f.input(NONE);
+            Vec3 vehicle = START.add(0, 0.6, 45);
+            f.player.packetEntityReplication.addEntity(100, EntityTypeIds.ITEM_DISPLAY, vehicle, 0, 0, 0, -1);
+            int seat = nested ? 101 : 100;
+            if (nested) {
+                f.player.packetEntityReplication.addEntity(seat, EntityTypeIds.ITEM_DISPLAY, vehicle, 0, 0, 0, -1);
+                f.setPassengers(100, List.of(seat));
+            }
+            f.addRemotePlayer(RIDER_PLAYER, vehicle, GameMode.SURVIVAL);
+            f.setPassengers(seat, List.of(f.player.entityID, RIDER_PLAYER));
+            f.pongThrough(f.player.sendTrailingTransaction());
+            f.rideTick();
+            for (int step = 1; step <= 3; step++) {
+                positionSync(f, 100, vehicle.add(0, 0, step));
+                f.rideTick();
+            }
+            assertFalse(f.player.compensatedWorld.isChunkLoaded(0, 2));
+            f.player.compensatedWorld.ensureValidationChunkLoaded(0, 3);
+            Vec3 left = START.add(0, 0, 48);
+            f.setPassengers(seat, List.of(RIDER_PLAYER));
+            positionSync(f, RIDER_PLAYER, left.add(0, 0, 1.5));
+            f.entityMotion(f.player.entityID, Vec3.ZERO);
+            f.playerPosition(left, Vec3.ZERO, Set.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertExact(f.tick(left, false));
+            PredictionResult after = f.tick(left.add(0, FIRST_FALL, PUSH), false);
+            assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
+            assertExact(after);
+        }
     }
 }

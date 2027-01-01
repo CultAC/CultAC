@@ -50,7 +50,9 @@ public class PacketPlayerRespawn {
     @CultPacketHandler
     public void onPlayerCombatKill(
             PacketSendEvent<ClientboundPlayerCombatKill> event, CultPlayer player, ClientboundPlayerCombatKill packet) {
-        if (packet.playerId() == player.entityID) player.blockActionReconciler.deathSent();
+        if (packet.playerId() != player.entityID) return;
+        player.blockActionReconciler.deathSent();
+        if (!player.isBedrockMovement()) player.openWindow.onServerCombatKill(event);
     }
 
     // HIGH

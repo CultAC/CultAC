@@ -301,7 +301,8 @@ public final class JavaMovementEngine implements MovementEngine {
     /** {@code commit}, or past {@link #MAX_STATES} states one per class over the range of their velocities. */
     static PredictionCommit bounded(PredictionCommit commit) {
         if (commit.startingVelocities().size() <= MAX_STATES
-                && !(commit.carry() instanceof JavaPredictionCarry many && many.states().size() > MAX_STATES)) return commit;
+                && !(commit.carry() instanceof JavaPredictionCarry many
+                        && many.states().size() > MAX_STATES)) return commit;
         JavaPredictionCarry carry = (JavaPredictionCarry) commit.carry();
         var states = List.copyOf(mergedByVelocity(new LinkedHashSet<>(commitStates(commit)), true));
         return new PredictionCommit(

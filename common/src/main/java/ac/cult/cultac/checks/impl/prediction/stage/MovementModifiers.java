@@ -194,7 +194,8 @@ public class MovementModifiers {
             List<PredVector> start, List<Vec3> impulses, SimpleCollisionBox range, String reason) {
         if (impulses.size() > 1 && (long) start.size() * impulses.size() > MAX_IMPULSE_STARTS) {
             Vec3 first = impulses.getFirst();
-            range = JavaVelocityRange.add(((PredVector) JavaVelocityRange.hull(first, impulses)).getVelocityRange(), range);
+            var apart = (PredVector) JavaVelocityRange.hull(first, impulses);
+            range = JavaVelocityRange.add(apart.getVelocityRange(), range);
             impulses = List.of(first);
         }
         var moved = new ArrayList<PredVector>(start.size() * impulses.size());

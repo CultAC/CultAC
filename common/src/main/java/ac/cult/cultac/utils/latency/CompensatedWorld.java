@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.latency;
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.BlockFamilies;
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.data.StateFacts;
@@ -113,6 +114,9 @@ public class CompensatedWorld {
     // block on the client without anything reaching this world.
     private final LongOpenHashSet bedrockClientWrites = new LongOpenHashSet();
     private final BedrockClientOnlyBlocks bedrockClientOnlyBlocks = new BedrockClientOnlyBlocks();
+    // A local projectile hit is not a server update. A resync must still send the last server tilt.
+    private final Long2IntOpenHashMap serverDripleaves = new Long2IntOpenHashMap(0);
+    private final List<BlockPos> dripleavesHitAfterPlayer = new ArrayList<>(0);
     private final ClientOnlyBlocks clientOnly = new ClientOnlyBlocks();
     private boolean clientOnlyView;
     // The block of ClientOnlyBlocks#placed a movement of the client met, until one ends on the server's ground.
@@ -1487,7 +1491,9 @@ public class CompensatedWorld {
             return;
         // The client keeps its own block until its translator sends the server's again.
         if (bedrockClientOnlyBlocks.keepsServerUpdate(BlockPos.asLong(x, y, z), state)) return;
-        bedrockClientWrites.remove(BlockPos.asLong(x, y, z));
+        long position = BlockPos.asLong(x, y, z);
+        bedrockClientWrites.remove(position);
+        if (!serverDripleaves.isEmpty()) serverDripleaves.remove(position);
         updateBlock(x, y, z, state);
     }
 
@@ -1520,10 +1526,15 @@ public class CompensatedWorld {
         return bedrockClientWrites.contains(BlockPos.asLong(x, y, z));
     }
 
-    private void forgetBedrockClientWrites(int chunkX, int chunkZ) {
+    private void forgetClientWrites(int chunkX, int chunkZ) {
         bedrockClientOnlyBlocks.forgetChunk(chunkX, chunkZ);
-        if (bedrockClientWrites.isEmpty()) return;
-        bedrockClientWrites.removeIf((long position) -> {
+        forgetClientWrites(bedrockClientWrites, chunkX, chunkZ);
+        if (!serverDripleaves.isEmpty()) forgetClientWrites(serverDripleaves.keySet(), chunkX, chunkZ);
+    }
+
+    private static void forgetClientWrites(LongSet positions, int chunkX, int chunkZ) {
+        if (positions.isEmpty()) return;
+        positions.removeIf((long position) -> {
             BlockPos pos = BlockPos.of(position);
             return pos.getX() >> 4 == chunkX && pos.getZ() >> 4 == chunkZ;
         });
@@ -1850,9 +1861,14 @@ public class CompensatedWorld {
         return pending != null && pending.getSequence() <= answeredPredictionSequence;
     }
 
-    /** Retained server state, excluding a locally predicted placement or destruction. */
+    /** Retained server state, excluding local predictions and projectile hits. */
     public int getServerBlockStateIdAt(BlockPos pos) {
-        BlockPrediction pending = originalServerBlocks.get(pos.asLong());
+        long position = pos.asLong();
+        if (!serverDripleaves.isEmpty()) {
+            int state = serverDripleaves.getOrDefault(position, UNKNOWN_SERVER_STATE);
+            if (state != UNKNOWN_SERVER_STATE) return state;
+        }
+        BlockPrediction pending = originalServerBlocks.get(position);
         return pending == null ? getBlockStateIdAt(pos) : pending.getOriginalBlockId();
     }
 
@@ -1971,6 +1987,29 @@ public class CompensatedWorld {
                         prediction.getOriginalBlockId(),
                         prediction.getPredictedBlockId()))
                 .toList();
+    }
+
+    /** {@link #tiltDripleaf} once the local player's own tick, which comes before the projectile's, is predicted. */
+    public void tiltDripleafAfterPlayer(int x, int y, int z) {
+        dripleavesHitAfterPlayer.add(new BlockPos(x, y, z));
+    }
+
+    public void finishProjectileHits() {
+        if (dripleavesHitAfterPlayer.isEmpty()) return;
+        for (BlockPos leaf : dripleavesHitAfterPlayer) tiltDripleaf(leaf.getX(), leaf.getY(), leaf.getZ());
+        dripleavesHitAfterPlayer.clear();
+    }
+
+    /** BigDripleafBlock#onProjectileHit sets Tilt.FULL on the client. The reset is a server block tick. */
+    public void tiltDripleaf(int x, int y, int z) {
+        int state = getBlockStateIdAt(x, y, z);
+        if (!BlockProps.TILT.has(state)) return;
+        int tilted = BlockProps.TILT.with(state, 3);
+        if (tilted == state) return;
+        long position = BlockPos.asLong(x, y, z);
+        if (!clientOnly.holds(position) && !originalServerBlocks.containsKey(position))
+            serverDripleaves.putIfAbsent(position, state);
+        updateClientLevelBlock(x, y, z, tilted);
     }
 
     /**
@@ -3214,7 +3253,7 @@ public class CompensatedWorld {
                 geysers.replaceChunk(chunkX, chunkZ, geyserTickers);
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
-                forgetBedrockClientWrites(chunkX, chunkZ);
+                forgetClientWrites(chunkX, chunkZ);
                 clientOnly.forgetChunk(chunkX, chunkZ);
                 for (var entity : chunk.blockEntities) applyClientBlockEntityData(dimension, entity);
                 player.checkManager.getSimulationProcessor().handleColumnLanded(chunkX, chunkZ, lastBeforeSend);
@@ -3405,7 +3444,7 @@ public class CompensatedWorld {
             geysers.removeChunk(chunkX, chunkZ);
             pistons.forgetChunk(chunkX, chunkZ);
             clientBlockEntities.forgetChunk(chunkX, chunkZ);
-            forgetBedrockClientWrites(chunkX, chunkZ);
+            forgetClientWrites(chunkX, chunkZ);
             clientOnly.forgetChunk(chunkX, chunkZ);
         }
     }
@@ -3460,6 +3499,8 @@ public class CompensatedWorld {
     /** The client's current level, whose dimension type is unknown, holds nothing in the model. */
     public void setUnresolvedDimension(String dimension) {
         if (!visibleDimension.equals(dimension)) {
+            serverDripleaves.clear();
+            dripleavesHitAfterPlayer.clear();
             clientBlockEntities.clear();
             if (!inFlight.isEmpty()) chunksChanged();
         }
@@ -3475,6 +3516,8 @@ public class CompensatedWorld {
     public void setDimension(String dimension, DimensionData.Binding binding) {
         var type = binding.dimension();
         if (!visibleDimension.equals(dimension)) {
+            serverDripleaves.clear();
+            dripleavesHitAfterPlayer.clear();
             clientBlockEntities.clear();
             clientGameTime = 0;
             clientRainLevel = 0.0F;
@@ -3545,7 +3588,7 @@ public class CompensatedWorld {
                 geysers.removeChunk(chunkX, chunkZ);
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
-                forgetBedrockClientWrites(chunkX, chunkZ);
+                forgetClientWrites(chunkX, chunkZ);
                 clientOnly.forgetChunk(chunkX, chunkZ);
             }
             iterator.remove();
@@ -3580,6 +3623,8 @@ public class CompensatedWorld {
         clientBlockEntities.clear();
         bedrockClientWrites.clear();
         bedrockClientOnlyBlocks.clear();
+        serverDripleaves.clear();
+        dripleavesHitAfterPlayer.clear();
         clientOnly.clear();
         rests = false;
         if (cleared != null) {
