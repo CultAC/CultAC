@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.checks.impl.scaffolding.FabricatedPlace;
 import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
@@ -25,6 +26,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -117,16 +119,29 @@ class PlacementSelectionSnapshotTest {
     void aClickInAColumnTheServerHasNotSentHidesNothing() throws Exception {
         try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
             var check = setup.player.checkManager.getCheck(PlaceVisibility.class);
+            var support = setup.player.checkManager.getCheck(AirLiquidPlace.class);
+            var dug = setup.player.checkManager.getCheck(AirLiquidBreak.class);
             check.setEnabled(true);
+            support.setEnabled(true);
+            dug.setEnabled(true);
             var kept = new BlockPos(-1, 64, -2);
+            var dig = setup.dig(kept, Direction.EAST);
 
             assertFalse(setup.use(kept, Direction.EAST, new Vec3(1, .5, .5)).isCancelled());
+            support.onBlockPlace(setup.place(kept, Direction.EAST, new Vec3(1, .5, .5)));
+            dug.onBlockBreak(dig);
             assertEquals(0, check.violations, "The client still shows the terrain it kept there");
+            assertEquals(0, support.violations, "The client placed against the terrain it kept there");
+            assertEquals(0, dug.violations, "The client dug the terrain it kept there");
 
             setup.tickEnd();
             setup.player.compensatedWorld.ensureValidationChunkLoaded(-1, -1);
             assertTrue(setup.use(kept, Direction.EAST, new Vec3(1, .5, .5)).isCancelled());
+            support.onBlockPlace(setup.place(kept, Direction.EAST, new Vec3(1, .5, .5)));
+            dug.onBlockBreak(dig);
             assertEquals(1, check.violations, "The sent column holds air there");
+            assertEquals(1, support.violations, "The sent column holds no support there");
+            assertEquals(1, dug.violations, "The sent column holds nothing to dig there");
         }
     }
 
@@ -218,8 +233,17 @@ class PlacementSelectionSnapshotTest {
         }
 
         BlockPlace place(Direction face, Vec3 cursor) {
+            return place(TARGET, face, cursor);
+        }
+
+        BlockBreak dig(BlockPos position, Direction face) {
+            return new BlockBreak(
+                    player, position, face, face.ordinal(), PlayerAction.START_DESTROY_BLOCK, 2, state("air"));
+        }
+
+        BlockPlace place(BlockPos position, Direction face, Vec3 cursor) {
             var place = new BlockPlace(
-                    player, Hand.MAIN_HAND, TARGET, face, player.getInventory().getHeldItem(), null);
+                    player, Hand.MAIN_HAND, position, face, player.getInventory().getHeldItem(), null);
             place.setCursor(cursor);
             return place;
         }

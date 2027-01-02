@@ -41,9 +41,11 @@ public class BadPacketsQ extends Check implements CheckListener {
         final PlayerCommandAction action = packet.action();
         final int boost = packet.data();
         final int entity = packet.entityId();
+        // Until it handles the LOGIN the client sends the entity id of the player it had before.
+        boolean otherEntity = entity != player.entityID && !player.loginInFlight();
         // you are able to send negative jump boost, how and why!?
         if (Math.abs(boost) > 100
-                || entity != player.entityID
+                || otherEntity
                 || action != PlayerCommandAction.START_JUMPING_WITH_HORSE && boost != 0) {
             int actionId = VerboseTags.enumId(action);
             if (flag(V.write(verbose()).sint(boost).uint(actionId).sint(entity)) && shouldModifyPackets()) {

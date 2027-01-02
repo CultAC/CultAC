@@ -15,6 +15,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityInteraction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPolarBear;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPufferfish;
+import ac.cult.cultac.utils.data.packetentity.PacketEntitySalmon;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySizeable;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
@@ -69,12 +70,15 @@ public class BoundingBoxSize {
         if (version.isOlderThan(ClientVersion.V_26_1) && path.equals("rabbit")) {
             return 0.4F;
         }
-        if (version.isOlderThan(ClientVersion.V_26_1) && packetEntity.type == EntityTypeIds.BEE) {
+        // EntityType#BEE is sized(0.7F, 0.6F) through 26.1; 26.2 made it 0.55 by 0.5.
+        if (version.isOlderThan(ClientVersion.V_26_2) && packetEntity.type == EntityTypeIds.BEE) {
             return 0.7F;
         }
         float exactWidth = baseDimensions(packetEntity).width();
         if (scalesPuff(packetEntity, version, bedrock))
             return exactWidth * ((PacketEntityPufferfish) packetEntity).scale();
+        if (scalesSalmon(packetEntity, version, bedrock))
+            return exactWidth * ((PacketEntitySalmon) packetEntity).variantScale();
         return Float.isNaN(exactWidth) ? 0.6f : exactWidth;
     }
 
@@ -365,6 +369,8 @@ public class BoundingBoxSize {
         float exactHeight = baseDimensions(packetEntity).height();
         if (scalesPuff(packetEntity, version, bedrock))
             return exactHeight * ((PacketEntityPufferfish) packetEntity).scale();
+        if (scalesSalmon(packetEntity, version, bedrock))
+            return exactHeight * ((PacketEntitySalmon) packetEntity).variantScale();
         if (!bedrock && packetEntity instanceof PacketEntityPolarBear bear && bear.standAnimation() > 0)
             return exactHeight * (1.0F + bear.standAnimation() / 6.0F);
         return Float.isNaN(exactHeight) ? 1.95f : exactHeight;
@@ -395,10 +401,11 @@ public class BoundingBoxSize {
     }
 
     /**
-     * The factor Phantom#getDefaultDimensions and AbstractCubeMob#getDefaultDimensions scale the type's dimensions,
+     * The factor Phantom, AbstractCubeMob and Salmon#getDefaultDimensions scale the type's dimensions,
      * attachments included, by; 1 for every other entity and for the sizings that do not scale attachments.
      */
     private static float defaultDimensionsScale(PacketEntity entity, ClientVersion version, boolean bedrock) {
+        if (scalesSalmon(entity, version, bedrock)) return ((PacketEntitySalmon) entity).variantScale();
         if (bedrock || !(entity instanceof PacketEntitySizeable sizeable)) return 1.0F;
         if (entity.type == EntityTypeIds.PHANTOM && version.isNewerThanOrEquals(ClientVersion.V_1_20_2)) {
             return 1.0F + 0.15F * sizeable.size;
@@ -440,8 +447,6 @@ public class BoundingBoxSize {
                     return 0.375F;
                 case "hoglin", "zoglin":
                     return 0.75F;
-                case "fox":
-                    return 0.36F;
                 case "goat":
                     return 0.45F;
                 case "camel", "camel_husk":
@@ -450,6 +455,7 @@ public class BoundingBoxSize {
         }
         return switch (path) {
             case "axolotl", "squid", "glow_squid" -> 0.5F;
+            case "fox" -> 0.36F;
             case "chicken" -> 0.3F;
             case "rabbit" -> 0.24F;
             case "zombie",
@@ -474,8 +480,8 @@ public class BoundingBoxSize {
                     return 0.21F;
                 case "hoglin", "zoglin":
                     return 0.85F;
-                case "fox":
-                    return 0.42F;
+                case "squid", "glow_squid":
+                    return 0.5F;
                 case "goat":
                     return 0.65F;
                 case "camel", "camel_husk":
@@ -494,6 +500,7 @@ public class BoundingBoxSize {
         }
         return switch (path) {
             case "axolotl" -> 0.25F;
+            case "fox" -> 0.42F;
             case "chicken", "rabbit" -> 0.4F;
             case "squid", "glow_squid" -> 0.63F;
             case "zombie",
@@ -511,9 +518,15 @@ public class BoundingBoxSize {
 
     /** The 1.21.11 EntityType height of a type 26.x EntityTypes resized, or NaN. */
     private static float legacyHeight(PacketEntity entity, ClientVersion version) {
+        if (entity.type == EntityTypeIds.BEE) return version.isOlderThan(ClientVersion.V_26_2) ? 0.6F : Float.NaN;
         if (version.isNewerThanOrEquals(ClientVersion.V_26_1)) return Float.NaN;
-        if (entity.type == EntityTypeIds.BEE) return 0.6F;
         return EntityTypeUtil.isType(entity.type, "rabbit") ? 0.5F : Float.NaN;
+    }
+
+    private static boolean scalesSalmon(PacketEntity entity, ClientVersion version, boolean bedrock) {
+        return !bedrock
+                && entity instanceof PacketEntitySalmon
+                && version.isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     private static boolean scalesPuff(PacketEntity entity, ClientVersion version, boolean bedrock) {

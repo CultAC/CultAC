@@ -80,6 +80,6 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
     public static void applyGameModeAbilities(CultPlayer player, GameMode mode, boolean newLocalPlayer) {
         if (mode == GameMode.SPECTATOR) player.isFlying = true;
         else if (mode != GameMode.CREATIVE || newLocalPlayer) player.isFlying = false;
-        player.canFly = mode == GameMode.CREATIVE || mode == GameMode.SPECTATOR;
+        player.setCanFly(mode == GameMode.CREATIVE || mode == GameMode.SPECTATOR);
     }
 }

@@ -1067,7 +1067,8 @@ public final class CompensatedWorldPistons {
     private List<EntityPass> entityPasses() {
         ClientVersion version = player.getClientVersion();
         if (player.isBedrockMovement()
-                || version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_2
+                || version.isOlderThan(ClientVersion.V_1_21_11)
+                || version.isNewerThanOrEquals(ClientVersion.V_26_3)
                 || !world.clientRunsNormally()) {
             return List.of();
         }

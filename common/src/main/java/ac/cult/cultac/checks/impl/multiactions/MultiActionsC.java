@@ -9,6 +9,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.grim.grimac.api.storage.verbose.Verbose;
@@ -36,7 +37,18 @@ public class MultiActionsC extends Check implements CheckListener {
 
         WorldData world = last.getSimulationContext().getWorldData();
         return !(world.getInWater().determineOptimistically()
-                && world.getLastOnGround().determineOptimistically());
+                && (world.getLastOnGround().determineOptimistically() || keepsSprintSneaking(player, world)));
+    }
+
+    /**
+     * LocalPlayer#shouldStopSwimSprinting keeps a swimmer's sprint without forward impulse while shift is held, and
+     * before 1.21.9 KeyMapping#releaseAll leaves a toggled sneak down as a screen opens.
+     */
+    private static boolean keepsSprintSneaking(CultPlayer player, WorldData world) {
+        return !player.isBedrockMovement()
+                && player.getClientVersion().isOlderThan(ClientVersion.V_1_21_9)
+                && world.isSwimming()
+                && player.isSneaking;
     }
 
     @Contract(pure = true)

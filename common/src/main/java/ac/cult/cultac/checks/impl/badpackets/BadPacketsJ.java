@@ -121,7 +121,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
 
         // A boat rider's Rot carries the turn of the vehicle move the client sends after it, judged at tick end
         if (this.rotations > 0 && !event.answersTeleport() && riddenBoat() == null) {
-            judged(onTickPacket(player.xRot, player.yRot));
+            judged((packet.hasRotation() || !usesStatedLook()) && onTickPacket(player.xRot, player.yRot));
         }
     }
 
@@ -162,7 +162,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
                     flagged = onTickPacket(
                             player.packetStateData.lastSentTickYaw, player.packetStateData.lastSentTickPitch);
                 } else {
-                    flagged = onTickPacket(
+                    flagged = !usesStatedLook() && onTickPacket(
                             player.packetStateData.lastSendPositionYaw, player.packetStateData.lastSendPositionPitch);
                 }
             } else if (levelLoadingScreenShown()) {
@@ -180,6 +180,13 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                 && !player.packetStateData.playerLoadedIntoLevel
                 && player.openWindow.levelLoadingScreenShown();
+    }
+
+    // Some clients take the look a teleport states as sent and send none until the mouse moves; the server has it
+    // from their answer.
+    private boolean usesStatedLook() {
+        return this.oneRotation
+                && player.checkManager.getSimulationProcessor().getUnsentLook().states(this.yaw, this.pitch);
     }
 
     private PacketEntity riddenBoat() {
@@ -218,7 +225,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
     private boolean framesUses() {
         ClientVersion version = player.getClientVersion();
         return version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
-                && version.isOlderThanOrEquals(ClientVersion.V_26_3);
+                && version.isOlderThanOrEquals(ClientVersion.V_26_4_1);
     }
 
     // A use sent on a frame between two ticks carries the camera rotation of that frame, which the mouse turned from

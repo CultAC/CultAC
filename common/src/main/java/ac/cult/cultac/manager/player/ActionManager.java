@@ -92,7 +92,8 @@ public class ActionManager extends CultProcessor implements CheckListener, Clien
         this.lastAttack = System.currentTimeMillis();
     }
 
-    private boolean canStartUsingItem(SimItemStack stack) {
+    /** Whether the client certainly starts to use {@code stack}; false for a stack it may refuse. */
+    public boolean canStartUsingItem(SimItemStack stack) {
         if (stack == null
                 || stack.isEmpty()
                 || player.checkManager.getCompensatedCooldown().hasItem(stack)) {

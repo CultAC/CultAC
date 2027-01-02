@@ -11,13 +11,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.aim.AimDuplicateLook;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsI;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.PacketPlayerAbilities;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerAbilities;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAbilities;
+import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.AbstractCheck;
@@ -96,6 +102,57 @@ class FlightRevocationLatencyTest {
     }
 
     /**
+     * The client ticks between the ping ahead of the revocation and the revocation. LocalPlayer#aiStep turns a
+     * spectator's flight on again while mayfly holds, and a double jump starts any other.
+     */
+    @Test
+    void flightStartedBeforeTheRevocationIsHandledIsNotFlagged() throws Exception {
+        for (boolean gameMode : new boolean[] {false, true}) {
+            try (var f = flying()) {
+                BadPacketsI check = f.player.checkManager.getCheck(BadPacketsI.class);
+                int[] pings = gameMode ? survival(f) : revokeFlight(f);
+                f.pongThrough(pings[0]);
+                startFlying(f, check);
+                assertEquals(0, check.violations, "game mode " + gameMode);
+
+                f.pongThrough(pings[1]);
+                startFlying(f, check);
+                assertEquals(1, check.violations, "game mode " + gameMode);
+            }
+        }
+    }
+
+    @Test
+    void flightWithoutPermissionFlagsAtOnceAfterARepeatedRevocation() throws Exception {
+        try (var f = flying()) {
+            BadPacketsI check = f.player.checkManager.getCheck(BadPacketsI.class);
+            f.pongThrough(revokeFlight(f)[1]);
+            f.pongThrough(revokeFlight(f)[0]);
+            startFlying(f, check);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    /** A flush bundle's own ping, written before the revocation, may count as its proof. */
+    @Test
+    void flightAfterARevocationProvenByAnEarlierPingIsFlagged() throws Exception {
+        try (var f = flying()) {
+            BadPacketsI check = f.player.checkManager.getCheck(BadPacketsI.class);
+            int shared = f.player.lastTransactionSent.get();
+            var packet = new ClientboundPlayerAbilities(false, false, false, false, 0.05F, 0.1F);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PLAYER_ABILITIES, packet, false);
+            event.sharedPing(shared);
+            f.player.checkManager.getListener(PacketPlayerAbilities.class).onPlayerAbilities(event, f.player, packet);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            startFlying(f, check);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    /**
      * The client hovers every tick it runs before the revocation's pong and falls after it; it answers {@code rttMs}
      * after the revocation was sent.
      */
@@ -150,6 +207,29 @@ class FlightRevocationLatencyTest {
     private static int revoke(JavaTickFixture f) {
         abilities(f, false, false);
         return f.player.lastTransactionSent.get();
+    }
+
+    private static void startFlying(JavaTickFixture f, BadPacketsI check) {
+        var packet = new ServerboundPlayerAbilities(true);
+        check.onPlayerAbilities(f.event(ServerboundPackets.PLAYER_ABILITIES, packet), f.player, packet);
+    }
+
+    /** The pings ahead of and after a survival player_abilities. */
+    private static int[] revokeFlight(JavaTickFixture f) {
+        int before = f.player.lastTransactionSent.get() + 1;
+        abilities(f, false, false);
+        return new int[] {before, f.player.lastTransactionSent.get()};
+    }
+
+    /** The pings ahead of and after a change to survival. */
+    private static int[] survival(JavaTickFixture f) {
+        int before = f.player.lastTransactionSent.get() + 1;
+        var packet = new ClientboundGameEvent(GameEventType.CHANGE_GAME_MODE, 0F);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.GAME_EVENT, packet, false);
+        f.player.checkManager.getListener(PacketChangeGameState.class).onGameEvent(event, f.player, packet);
+        event.getTasksAfterSend().forEach(Runnable::run);
+        return new int[] {before, f.player.lastTransactionSent.get()};
     }
 
     private static void abilities(JavaTickFixture f, boolean canFly, boolean flying) {

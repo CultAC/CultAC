@@ -52,8 +52,11 @@ public class MultiActionsA extends Check implements CheckListener {
         }
     }
 
+    // Minecraft#handleKeybinds attacks before it uses an item, and a packet is handled between two ticks, so none ended
+    // a use the client started in this one.
     private void check(PacketReceiveEvent event) {
-        if (isActivelyUsingItem(player)) {
+        if (holdsUse(player)
+                && (!player.clientItemUse.mayHaveStopped() || player.packetStateData.useItemsThisClientTick > 0)) {
             if (flag() && shouldModifyPackets()) {
                 event.setCancelled(true);
                 player.onPacketCancel();
@@ -61,8 +64,12 @@ public class MultiActionsA extends Check implements CheckListener {
         }
     }
 
-    // Limit the active item to the in-use hand's current slot.
     static boolean isActivelyUsingItem(CultPlayer player) {
+        return holdsUse(player) && !player.clientItemUse.mayHaveStopped();
+    }
+
+    // Limit the active item to the in-use hand's current slot.
+    private static boolean holdsUse(CultPlayer player) {
         return player.isClientUsingItem()
                 && (player.usesModernJavaItemUse()
                         || player.packetStateData.lastSlotSelected == player.packetStateData.getSlowedByUsingItemSlot()

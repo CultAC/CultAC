@@ -39,7 +39,9 @@ import org.junit.jupiter.api.Test;
  * client swings five times in four ticks.
  */
 class AutoclickerLimitDigWhilePlacingTest {
-    private static final ClientVersion[] VERSIONS = {ClientVersion.V_1_21_11, ClientVersion.V_26_2};
+    private static final ClientVersion[] VERSIONS = {
+        ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2
+    };
     private static final int TICKS = 480;
     private static final int GRASS_BLOCK = state("grass_block");
     private static final int SHORT_GRASS = state("short_grass");

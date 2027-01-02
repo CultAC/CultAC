@@ -77,13 +77,14 @@ public class PacketEntityHook extends PacketEntity {
 
     /**
      * The clients whose {@code FishingHook#tick} and 3-step position interpolation this models: the
-     * {@code InterpolationHandler} of 1.21.11, 26.1 and 26.2, and the {@code LinearInterpolationHandler} of 26.3 and
-     * 26.4.
+     * {@code InterpolationHandler} of 1.21.11, 26.1 and 26.2, and the {@code LinearInterpolationHandler} of 26.3 to
+     * 26.4.1.
      */
     public static boolean modelsFlight(CultPlayer player) {
         if (player.isBedrockMovement()) return false;
         ClientVersion version = player.getClientVersion();
-        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThan(ClientVersion.V_26_4_1);
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && version.isOlderThanOrEquals(ClientVersion.V_26_4_1);
     }
 
     /**

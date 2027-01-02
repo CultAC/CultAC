@@ -66,9 +66,7 @@ public final class UnsentLook {
      */
     public void turnedWithoutSending(float yaw, float pitch, float sentYaw) {
         if (!this.teleportAnswered) return;
-        boolean stated = this.stating != null
-                && yaw == this.stating.getFinalYaw()
-                && pitch == this.stating.getFinalPitch();
+        boolean stated = this.states(yaw, pitch);
         if (!stated && !this.lookSent) return;
         this.leave();
         this.stated = stated;
@@ -126,6 +124,11 @@ public final class UnsentLook {
     /** Whether this tick movement carries no rotation while the client's turn is unsent. */
     public boolean holds() {
         return !Float.isNaN(this.yaw) && Float.isNaN(this.rotationSent);
+    }
+
+    /** Whether the client, which has sent no look since, holds the look its last answered teleport stated. */
+    public boolean states(float yaw, float pitch) {
+        return this.stating != null && yaw == this.stating.getFinalYaw() && pitch == this.stating.getFinalPitch();
     }
 
     /** Whether the turn {@link #holds} is to a look the teleport stated. */

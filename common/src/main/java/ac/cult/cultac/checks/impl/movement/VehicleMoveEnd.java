@@ -58,7 +58,7 @@ final class VehicleMoveEnd {
     private static void viewLevelOf(PredictionResult result, CompensatedWorld world) {
         world.setInFlightView(result.isInFlightWorld());
         if (result.isKeptFloorWorld())
-            world.showKeptFloor((int) result.getSimulationContext().getEnd().y);
+            world.showKeptFloor(result.getSimulationContext().getEnd().y);
         world.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
         world.setRestView(result.isClientRestWorld());
         world.setServerStateView(result.isServerStateWorld());

@@ -88,6 +88,77 @@ class ServerLaunchMoveTest {
         }
     }
 
+    /** A launch through the air: 42.6 blocks in its first tick, losing 9 % each tick. */
+    private static final Vec3 FLIGHT = new Vec3(42.6, 0.1, -9.2);
+
+    private static void loadFlightPath(JavaTickFixture f) {
+        for (int x = -1; x <= 15; x++) {
+            for (int z = -4; z <= 1; z++) f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+        }
+    }
+
+    /** A client launched as its flight ends keeps the launch's speed through the ticks the prediction leaves unjudged. */
+    @Test
+    void theMovesAfterAnUnjudgedLaunchAreNotRefused() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            loadFlightPath(f);
+            Vec3 start = START.add(0, 10, 0);
+            f.place(start, Vec3.ZERO);
+            assertTrue(exact(f.tick(start, false)));
+            f.pongThrough(f.velocity(FLIGHT));
+            f.player.isFlying = true;
+            Vec3 at = start.add(FLIGHT);
+            assertTrue(f.tick(at, false).isExempt());
+            f.player.isFlying = false;
+            Vec3 velocity = FLIGHT;
+            for (int tick = 0; tick < 4; tick++) {
+                velocity = new Vec3(velocity.x * 0.91F, fall(velocity.y), velocity.z * 0.91F);
+                at = at.add(velocity);
+                f.move(at, false);
+                f.tickEnd();
+                assertEquals(0.0, crashViolations(f), "tick " + tick);
+            }
+        }
+    }
+
+    @Test
+    void aMoveLongerThanAnUnjudgedLaunchIsRefused() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            loadFlightPath(f);
+            Vec3 start = START.add(0, 10, 0);
+            f.place(start, Vec3.ZERO);
+            assertTrue(exact(f.tick(start, false)));
+            f.pongThrough(f.velocity(FLIGHT));
+            f.player.isFlying = true;
+            Vec3 at = start.add(FLIGHT);
+            assertTrue(f.tick(at, false).isExempt());
+            f.move(at.add(FLIGHT.scale(1.2)), false);
+            f.tickEnd();
+            assertTrue(crashViolations(f) > 0.0);
+        }
+    }
+
+    /** The speed a launch gave wears off in the air, so the same long move does not repeat. */
+    @Test
+    void anUnjudgedLaunchDoesNotCarryMovesForever() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            loadFlightPath(f);
+            Vec3 start = START.add(0, 10, 0);
+            f.place(start, Vec3.ZERO);
+            assertTrue(exact(f.tick(start, false)));
+            f.pongThrough(f.velocity(FLIGHT));
+            f.player.isFlying = true;
+            Vec3 at = start.add(FLIGHT);
+            assertTrue(f.tick(at, false).isExempt());
+            for (int tick = 0; tick < 60 && crashViolations(f) == 0.0; tick++) {
+                at = at.add(tick % 2 == 0 ? FLIGHT.scale(-1) : FLIGHT);
+                f.move(at, false);
+                f.tickEnd();
+            }
+            assertTrue(crashViolations(f) > 0.0);
+        }
+    }
+
     @Test
     void ignoringTheLaunchFlagsAntiKb() throws Exception {
         try (var f = new JavaTickFixture()) {

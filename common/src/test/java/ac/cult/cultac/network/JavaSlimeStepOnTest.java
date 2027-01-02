@@ -49,6 +49,33 @@ class JavaSlimeStepOnTest {
         assertFalse(sprintJumps(1.0, 0.0), "each axis scaled on its own");
     }
 
+    /** LivingEntity#travelInWater leaves 0.8F of the slide and a y of -0.005, which the slime stops each tick. */
+    @Test
+    void aSlideInShallowWaterStepsOnTheSlime() throws Exception {
+        assertTrue(slidesOnInWater(0.4 + 0.005 * 0.2), "stepOn scale");
+        assertFalse(slidesOnInWater(1.0), "no stepOn");
+    }
+
+    private static boolean slidesOnInWater(double scale) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 start = slimeFloor(f);
+            for (int x = -8; x <= 8; x++) {
+                for (int z = -8; z <= 8; z++) {
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(x, FLOOR_Y, z), BlockIds.WATER.defaultState());
+                }
+            }
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            Vec3 slide = new Vec3(0.1, 0.0, -0.08);
+            f.place(start, new Vec3(slide.x, -0.005, slide.z));
+            f.input(NONE);
+            PredictionResult first = f.tick(start.add(slide), true);
+            assertTrue(exact(first), describe(first));
+            double carried = (double) 0.8F * scale;
+            return exact(f.tick(start.add(slide).add(slide.x * carried, 0.0, slide.z * carried), true));
+        }
+    }
+
     private static boolean slidesOn(double scale) throws Exception {
         try (var f = new JavaTickFixture()) {
             Vec3 slid = slide(f);
@@ -74,6 +101,16 @@ class JavaSlimeStepOnTest {
 
     /** Places the client on the slime with {@link #SLID} and returns where the first tick's slide ends. */
     private static Vec3 slide(JavaTickFixture f) throws Exception {
+        Vec3 start = slimeFloor(f);
+        f.place(start, new Vec3(SLID.x, (0.0 - 0.08) * (double) 0.98F, SLID.z));
+        f.input(NONE);
+        Vec3 slid = start.add(SLID);
+        PredictionResult first = f.tick(slid, true);
+        assertTrue(exact(first), describe(first));
+        return slid;
+    }
+
+    private static Vec3 slimeFloor(JavaTickFixture f) throws Exception {
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_1);
         for (int x = -8; x <= 8; x++) {
             for (int z = -8; z <= 8; z++) {
@@ -82,15 +119,9 @@ class JavaSlimeStepOnTest {
             }
         }
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        Vec3 start = new Vec3(0.5, FLOOR_Y, 0.5);
-        f.place(start, new Vec3(SLID.x, (0.0 - 0.08) * (double) 0.98F, SLID.z));
         f.player.xRot = 0.0F;
         f.player.yRot = 0.0F;
-        f.input(NONE);
-        Vec3 slid = start.add(SLID);
-        PredictionResult first = f.tick(slid, true);
-        assertTrue(exact(first), describe(first));
-        return slid;
+        return new Vec3(0.5, FLOOR_Y, 0.5);
     }
 
     /** The slide after the slime's 0.8F * 0.91F friction, scaled per axis. */

@@ -357,6 +357,7 @@ public final class ClientBlockActions {
         if (cell == null) return;
         player.visibilityDebug.onBlockPlaced(cell);
         player.compensatedWorld.declaredPlacements().placed(cell, item);
+        player.useSwing.placed(cell, player.compensatedWorld.clientWireSequence());
         if (survivesByLight(player, item)) player.compensatedWorld.plantedCrop(cell);
     }
 

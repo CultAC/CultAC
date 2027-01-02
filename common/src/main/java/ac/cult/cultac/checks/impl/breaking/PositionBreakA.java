@@ -51,9 +51,22 @@ public class PositionBreakA extends Check implements BlockBreakListener {
                 || blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK
                 || BlockIds.is(blockBreak.block, BlockIds.REDSTONE_WIRE)) return;
 
-        List<SimpleCollisionBox> boxes = blockBreak.getBoxes();
         // No ray hits a block without an outline. AirLiquidBreak judges a dig of what an instant break left.
-        if (boxes.isEmpty()) return;
+        List<SimpleCollisionBox> picked = visibility.pickedOutline(blockBreak.position);
+        if (picked.isEmpty() || possible(blockBreak, picked)) return;
+        var world = player.compensatedWorld;
+        if (world.mayRefuseUnlitCrops() && world.withoutUnlitCrops(() -> {
+            List<SimpleCollisionBox> before = visibility.pickedOutline(blockBreak.position);
+            return !before.isEmpty() && possible(blockBreak, before);
+        })) return;
+        reject(blockBreak);
+    }
+
+    /**
+     * Whether an eye of the client may hit the face of {@code boxes}, the outline its pick clipped. Minecraft#continueAttack
+     * digs with the hit result a use of the same tick clicked, whatever block that use left.
+     */
+    private boolean possible(BlockBreak blockBreak, List<SimpleCollisionBox> boxes) {
         SimpleCollisionBox combined = blockBreak.getCombinedBox(boxes);
 
         // VoxelShape#clip returns an inside hit, on any face, when eye + 0.001 * (rayEnd - eye) lies in any box of the
@@ -64,12 +77,13 @@ public class PositionBreakA extends Check implements BlockBreakListener {
         if (!player.cameraEntity.isSelf()) {
             for (var camera : player.cameraEntity.getPossibilities()) {
                 if (camera == player.compensatedEntities.getSelf()) continue;
-                if (player.compensatedEntities.isUntrackedRider(camera)) return;
+                if (player.compensatedEntities.isUntrackedRider(camera)) return true;
                 for (var box : camera.getPossibleMovementCollisionBoxCandidates()) {
                     var eye = CameraEyeHeight.eye(camera, player.getClientVersion(), box);
                     var point = new SimpleCollisionBox(eye.x, eye.y, eye.z, eye.x, eye.y, eye.z);
                     if (!impossible(blockBreak, point, boxes, combined, insideSample)
-                            || ClientVisibility.insideInteractionHit(player, blockBreak, boxes, eye, insideSample)) return;
+                            || ClientVisibility.insideInteractionHit(
+                                    player, blockBreak, boxes, eye, insideSample)) return true;
                 }
             }
         }
@@ -81,12 +95,12 @@ public class PositionBreakA extends Check implements BlockBreakListener {
             eyePositions.expand(player.getMovementThreshold());
         }
 
-        if (!impossible(blockBreak, eyePositions, boxes, combined, insideSample)) return;
+        if (!impossible(blockBreak, eyePositions, boxes, combined, insideSample)) return true;
         for (double height : heights) {
             if (ClientVisibility.insideInteractionHit(player, blockBreak, boxes, position.add(0, height, 0), insideSample))
-                return;
+                return true;
         }
-        reject(blockBreak);
+        return false;
     }
 
     private static boolean impossible(

@@ -756,14 +756,16 @@ public class CompensatedEntities {
                 clearHeldSeat(vehicle);
                 vehicle = vehicle.getRiding();
             }
+            // tickPassenger always ticks the other players on the same vehicle.
+            for (PacketEntity rider : tickedVehicle.passengers) {
+                if (rider instanceof PacketEntityPlayer) clearHeldSeat(rider);
+            }
         }
         for (int i = 0, size = interpolatingRiders.size(); i < size; i++) {
             PacketEntity rider = interpolatingRiders.get(i);
             RiderInterpolation interpolation = rider.riderInterpolation;
             if (interpolation == null) continue;
-            // tickPassenger always ticks the other players on the same vehicle.
             if (tickedVehicle != null && rider.getRiding() == tickedVehicle && rider instanceof PacketEntityPlayer) {
-                clearHeldSeat(rider);
                 interpolation.setRideTicks(true);
             } else {
                 interpolation.setRideTicks(takesRideTick(rider, interpolation));
@@ -1371,7 +1373,14 @@ public class CompensatedEntities {
         vehicles.endUncontrolledRootTick(selfRidingRoot());
         updatePassengerPositions();
         player.checkManager.getSimulationProcessor().recordRideTick();
+        seatOwnHeldRiders();
         recordRideTickSeat();
+    }
+
+    /** The ride tick that seated the local player seated the other riders of its root too. */
+    private void seatOwnHeldRiders() {
+        PacketEntity root = activeHeldSeats > 0 ? selfRidingRoot() : null;
+        if (root != null) seatHeldPassengers(root, 0);
     }
 
     /** Records every seat the local player's vehicle may hold it in now as the seats its next pick starts from. */
@@ -1429,6 +1438,7 @@ public class CompensatedEntities {
         if (tickOwedAt == 0) {
             if (sentAt - mountAnsweredAt > FRAME_NANOS + mountTickNanos) tickOwedAt = now;
         } else if (sentAt - tickOwedAt > FRAME_NANOS) {
+            seatOwnHeldRiders();
             recordRideTickSeat();
         }
     }
@@ -1668,6 +1678,8 @@ public class CompensatedEntities {
             return new PacketEntitySpider(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:pufferfish"))
             return new PacketEntityPufferfish(player, entityID, entityType, position);
+        if (typeKey.equals("minecraft:salmon"))
+            return new PacketEntitySalmon(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:polar_bear"))
             return new PacketEntityPolarBear(player, entityID, entityType, position.x, position.y, position.z);
         if (EntityTypeUtil.isCamelFamily(entityType)) {
@@ -1908,6 +1920,13 @@ public class CompensatedEntities {
             // Pufferfish#onSyncedDataUpdated refreshes its dimensions on PUFF_STATE.
             pufferfish.refreshDimensions(player);
         }
+        if (entity instanceof PacketEntitySalmon salmon
+                && WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.SALMON_TYPE)
+                        instanceof Integer value) {
+            salmon.variant(value);
+            // Salmon#onSyncedDataUpdated refreshes its dimensions on DATA_TYPE.
+            salmon.refreshDimensions(player);
+        }
         if (entity instanceof PacketEntityEnderDragon dragon) dragon.updateMetadata(watchableObjects);
         if (entity instanceof PacketEntitySpider spider) {
             if (WatchableIndexUtil.value(watchableObjects, 16) instanceof Byte value)
@@ -1936,15 +1955,13 @@ public class CompensatedEntities {
         WatchableIndexUtil.Layout layout = WatchableIndexUtil.forModel(version);
         applyAgeableMetadata(entity, watchableObjects);
         applySizeMetadata(entity, watchableObjects, layout);
-        // Shulker#onSyncedDataUpdated remakes its box at the current scale on DATA_ATTACH_FACE_ID; Sniffer's and
-        // Salmon's refresh the dimensions on DATA_STATE and DATA_TYPE.
+        // Shulker#onSyncedDataUpdated remakes its box at the current scale on DATA_ATTACH_FACE_ID; Sniffer's refreshes
+        // the dimensions on DATA_STATE.
         if (entity.isResizing()
                 && (entity instanceof PacketEntityShulker
                                 && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.SHULKER_ATTACH_FACE)
                         || EntityTypeUtil.isType(entity.type, "sniffer")
-                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.snifferState(version))
-                        || EntityTypeUtil.isType(entity.type, "salmon")
-                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.SALMON_TYPE))) {
+                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.snifferState(version)))) {
             entity.refreshDimensions(player);
         }
         if (entity instanceof PacketEntityShulker) {

@@ -47,6 +47,10 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
             // ClientPacketListener#handleAnimate swings whatever screen is open.
             if (player.serverSwingEcho.isEcho()) return;
             boolean main = swing.hand() == Hand.MAIN_HAND;
+            if (swings > 0 && main && mainHand && player.getInventory().refillsResult()) {
+                swings++;
+                return;
+            }
             if (swings > 0) {
                 // THROW drops the result after up to four bottles. On a sixth swing restore the
                 // original four-swing grouping so an excess prefix cannot hide a second group.
@@ -83,6 +87,7 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
     }
 
     private boolean isDropClick(InventoryClick click, int count, boolean allowThrow) {
+        if (mainHand && player.getInventory().throwsRefilledResult(click, count)) return true;
         if (click.slot() == 0 && (click.clickType() == WindowClickType.PICKUP
                 || click.clickType() == WindowClickType.QUICK_MOVE
                 || click.clickType() == WindowClickType.SWAP

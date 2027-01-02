@@ -332,6 +332,8 @@ public class CultPlayer implements GrimUser {
     public final VisibilityDebug visibilityDebug = new VisibilityDebug(this);
     public boolean isFlying;
     public boolean canFly;
+    /** The ping ahead of the packet that last took {@link #canFly} away. */
+    private int flightRevokedAt = -1;
     public boolean canInstabuild;
     public boolean isInvulnerable;
     public boolean isGliding;
@@ -2246,6 +2248,22 @@ public class CultPlayer implements GrimUser {
         return gamemode == GameMode.CREATIVE
                 && canInstabuild
                 && compensatedEntities.getSelf().getOpLevel() >= 2;
+    }
+
+    /** Whether the client may not have handled the last LOGIN yet. */
+    public boolean loginInFlight() {
+        return lastTransactionReceived.get() < packetStateData.loginProof;
+    }
+
+    /** Mayfly changes at the ping ahead of its packet. */
+    public void setCanFly(boolean canFly) {
+        if (this.canFly && !canFly) flightRevokedAt = lastTransactionReceived.get();
+        this.canFly = canFly;
+    }
+
+    /** Whether the client may still hold mayfly: it has answered no ping behind the packet that took it away. */
+    public boolean mayStillFly() {
+        return canFly || lastTransactionReceived.get() == flightRevokedAt;
     }
 
     /** Until the client provably handles new abilities, only the values that refuse item-use starts are certain. */

@@ -475,6 +475,11 @@ final class JavaTickFixture implements AutoCloseable {
         listener.onUseItemOn(event(ServerboundPackets.USE_ITEM_ON, packet), player, packet);
     }
 
+    /** The swing Minecraft#startUseItem sends right after a use that succeeded. */
+    void swing() {
+        player.useSwing.swung(Hand.MAIN_HAND);
+    }
+
     /** ServerboundSetCarriedItem through PacketPlayerDigging, then the check listeners. */
     void selectHotbarSlot(int slot) {
         var packet = new ServerboundSetCarriedItem(slot);

@@ -42,7 +42,7 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
     @Override
     public void onPostFlyingBlockPlace(BlockPlace place) {
         if (rotated && !player.inVehicle()) {
-            if (turns.place(deltaX, player.totalFlyingPacketsSent)) {
+            if (turns.place(deltaX, deltaDotsX, player.totalFlyingPacketsSent)) {
                 flag(V.write(verbose())
                         .f64(deltaX)
                         .f64(deltaDotsX)
@@ -62,22 +62,26 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
     static final class RepeatedTurns {
         static final float MIN_TURN = 2;
         static final float SAME_TURN = 0.0001F;
-        // Vanilla turns by whole mouse counts, so two places with an equal turn are common; a run of them is not.
         static final int MIN_REPEATS = 3;
+        // Vanilla turns by whole mouse counts, so a hand repeats a turn of n counts about once in n places.
+        static final double MIN_ODDS = 1.0E6;
         static final int MAX_PLACE_GAP_TICKS = 20;
 
         private float lastTurn;
         private int lastTick;
         private int repeats;
 
-        /** Records a rotated place at client tick {@code tick}; true when it extends a run of at least MIN_REPEATS. */
-        boolean place(float turn, int tick) {
+        /**
+         * Records a rotated place at client tick {@code tick} after a turn of {@code counts} mouse counts, infinite while
+         * the sensitivity is unknown; true when it extends a run of at least MIN_REPEATS that chance does not explain.
+         */
+        boolean place(float turn, double counts, int tick) {
             boolean repeat =
                     turn > MIN_TURN && Math.abs(turn - lastTurn) < SAME_TURN && tick - lastTick <= MAX_PLACE_GAP_TICKS;
             repeats = repeat ? repeats + 1 : 0;
             lastTurn = turn;
             lastTick = tick;
-            return repeats >= MIN_REPEATS;
+            return repeats >= MIN_REPEATS && Math.pow(counts, repeats) >= MIN_ODDS;
         }
 
         int repeats() {

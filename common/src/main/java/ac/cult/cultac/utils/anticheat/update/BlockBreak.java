@@ -4,11 +4,8 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
-import ac.cult.cultac.utils.collisions.HitboxData;
-import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.ArrayList;
 import java.util.List;
 import lombok.Getter;
 
@@ -47,16 +44,6 @@ public final class BlockBreak {
 
     public void cancel() {
         this.cancelled = true;
-    }
-
-    /** The boxes of the block's outline; none for a block without one. */
-    public List<SimpleCollisionBox> getBoxes() {
-        CollisionBox placedOn =
-                HitboxData.getBlockHitbox(player, block, position.getX(), position.getY(), position.getZ());
-
-        List<SimpleCollisionBox> boxes = new ArrayList<>();
-        placedOn.downCast(boxes);
-        return boxes;
     }
 
     /** The part {@code boxes} share: each side is the one an eye has to be beyond to see any face of that side. */
