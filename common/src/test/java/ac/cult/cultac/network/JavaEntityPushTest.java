@@ -343,6 +343,41 @@ class JavaEntityPushTest {
         }
     }
 
+    /**
+     * A chicken seats its rider 0.7 above its feet and 0.1 behind. A baby zombie sinks into the seat by half the
+     * adult's 0.7, by 0.1875 from 26.1, so its 0.975 or more of height end at least 1.325 above the chicken's feet.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aBabyZombieOnAChickenPushesFromItsSeat(ClientVersion version) throws Exception {
+        boolean ownAttachment = version.isNewerThanOrEquals(ClientVersion.V_26_1);
+        PredictionResult pushed = afterContactWithAChickenJockey(version, ownAttachment ? 1.6 : 1.4);
+        assertExact(pushed);
+        assertEquals(1, pushed.getSimulationContext().getWorldData().getNumPushing());
+
+        PredictionResult above = afterContactWithAChickenJockey(version, ownAttachment ? 1.8 : 1.6);
+        assertFalse(exact(above), describe(above));
+    }
+
+    /** The tick pushed by the jockey of a chicken whose feet are {@code below} the player's at the contact. */
+    private static PredictionResult afterContactWithAChickenJockey(ClientVersion version, double below)
+            throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            f.place(START, Vec3.ZERO);
+            f.input(NONE);
+            assertExact(f.tick(START, false));
+            f.player.compensatedEntities.addEntity(
+                    100, EntityTypeIds.CHICKEN, CONTACT.add(0, -below, 0.5), 0, 0, 0);
+            PacketEntity jockey = entity(f, RIDER, AWAY);
+            jockey.isBaby = true;
+            jockey.mount(f.player.compensatedEntities.entityMap.get(100));
+            assertExact(f.tick(CONTACT, false));
+            return f.tick(START.add(0, FIRST_FALL + SECOND_FALL, -pushFrom(0.4)), false);
+        }
+    }
+
     @Test
     void aRespawnWithoutKeptEntityDataDropsTheCarriedPush() throws Exception {
         try (var f = falling()) {
