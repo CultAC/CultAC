@@ -322,7 +322,7 @@ public class WorldStageBuilder {
         // A swim kept only on an open Entity#isInWater, or on a sprint flag this tick's Player#causeExtraKnockback may
         // have cleared, may have ended in the client's Entity#updateSwimming. An eye that only one of two poses holds
         // in water may start none, and a brand proves no mod loader.
-        boolean swimMayHaveEnded = swimming
+        boolean swimEndOpen = swimming
                 && (!player.sprintState.flagBeforeAiStepKnown()
                         || loaderSwimStays
                         || !swimHeld
@@ -331,6 +331,32 @@ public class WorldStageBuilder {
                                 && swimWater == DesyncStatus.UNKNOWN
                                 && (!poseBoxDecidesSwim(player, simulationContext, poseBandOnly)
                                         || poseMayHoldSwim(player, from) && !swimsIn(player, from, player.pose)));
+        // A client out of the swim starts a new one only with its eye in water.
+        boolean swimStartCertain = swimStartEye
+                && !(startsOnSampledEye ? eyeOpen : underwaterOpen)
+                && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0;
+        // LocalPlayer#aiStep stops the sprint of a client in water with a dry LocalPlayer#isUnderWater and no swim.
+        WorldData lastWorld = lastPrediction == null
+                ? null
+                : lastPrediction.getSimulationContext().getWorldData();
+        boolean sprintProvesSwim = lastWorld != null
+                && !player.swimState.flewLastTick()
+                && (lastWorld.getDryTicksOutOfSwim() > 1
+                        || lastWorld.getInWater().determinePessimistically() && !lastWorld.isUnderwater());
+        boolean swimMayHaveEnded = swimEndOpen
+                || swimming
+                        && player.swimState.mayHaveEnded()
+                        && !player.swimState.swumByServer()
+                        && !swimStartCertain
+                        && !sprintProvesSwim;
+        int dryTicksOutOfSwim = 0;
+        if (swimMayHaveEnded && !swimEndOpen && !player.isFlying) {
+            if (lastWorld != null && lastWorld.getDryTicksOutOfSwim() == 1 && isInWater == DesyncStatus.TRUE) {
+                dryTicksOutOfSwim = 2;
+            } else if (simulationContext.getPoseOutOfSwim() != null && eyeInWater == eyeOpen) {
+                dryTicksOutOfSwim = 1;
+            }
+        }
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
@@ -431,6 +457,7 @@ public class WorldStageBuilder {
                 underwater,
                 swimming,
                 swimMayHaveEnded,
+                dryTicksOutOfSwim,
                 waterAtRelease,
                 simulationContext.getVehicle() != null && minFluidState.isInWater(),
                 spinTarget != SpinTarget.NONE,
