@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
@@ -14,7 +15,9 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 /**
  * A use_item sent on a frame between two client ticks carries that frame's camera rotation, which lies on the mouse
@@ -63,6 +66,47 @@ class BadPacketsJFrameUseTest {
             f.tickEnd();
             assertEquals(1, t.check.getViolations());
         }
+    }
+
+    /** The client answers a teleport that states a look and sends no rotation until its mouse moves. */
+    @Test
+    void aUseWithTheLookAnAnsweredTeleportStatedDoesNotFlag() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, HELD_YAW, -20.0f);
+            teleport(f);
+
+            t.useItem(90.0f, 0.0f);
+            t.pos();
+            f.tickEnd();
+            t.useItem(90.0f, 0.0f);
+            f.tickEnd();
+            assertEquals(0, t.check.getViolations());
+
+            t.useItem(95.0f, 0.0f);
+            t.pos();
+            f.tickEnd();
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aUseWithTheTeleportsLookAfterTheClientTurnedFlags() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, HELD_YAW, -20.0f);
+            teleport(f);
+            t.posRot(180.0f, 30.0f);
+            f.tickEnd();
+
+            t.useItem(90.0f, 0.0f);
+            t.pos();
+            f.tickEnd();
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    private static void teleport(JavaTickFixture f) {
+        Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+        f.playerPosition(START, Vec3.ZERO, 90.0f, 0.0f, Set.of());
     }
 
     private static final class Ticks {
