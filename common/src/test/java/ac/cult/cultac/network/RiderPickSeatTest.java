@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
@@ -34,6 +35,8 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
@@ -43,6 +46,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -149,6 +153,36 @@ class RiderPickSeatTest {
         f.player.checkManager.getCheck(PlayerHitboxes.class).setEnabled(true);
         f.setPassengers(STAND, List.of(f.player.entityID, TARGET));
         f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    /**
+     * The first rider of a happy ghast leaves and the second one moves up: until its ride tick it digs from the left
+     * seat, which sees the north face of a block the front seat is past.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void aRiderThatMovesUpDigsFromItsOldSeatUntilItsRideTick(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.place(STANDING, Vec3.ZERO);
+            f.addEntity(VEHICLE, "minecraft:happy_ghast", STANDING);
+            f.addRemotePlayer(TARGET, STANDING.add(0, 4, 0), GameMode.SURVIVAL);
+            f.setPassengers(VEHICLE, List.of(TARGET, f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 2; tick++) f.rideTick();
+            var block = new BlockPos(-1, FLOOR_Y + 5, 1);
+            f.player.compensatedWorld.updateBlock(
+                    block, DataTables.defaults().registry().block("minecraft:stone").defaultState());
+            var visibility = f.player.checkManager.getListener(ClientVisibilityProcessor.class);
+
+            f.setPassengers(VEHICLE, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(visibility.blockFaceHidden(block, Direction.NORTH));
+            f.rideTick();
+            assertTrue(visibility.blockFaceHidden(block, Direction.NORTH));
+        }
     }
 
     /** A player seated by a later frame answers the teleport of its dismount from that seat. */

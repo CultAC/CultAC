@@ -629,16 +629,16 @@ public final class ClientVisibility {
 
     private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes) {
         var self = player.compensatedEntities.getSelf();
-        if (self.getRiding() == null) addPlayerEyes(eyes, trackedEyes, player.pickPosition());
-        else if (player.compensatedEntities.awaitsFirstSeat()) {
-            for (Vec3 held : player.compensatedEntities.pickSeats()) addPlayerEyes(eyes, trackedEyes, held);
-        } else {
-            var riding = self.getRiding();
-            for (SimpleCollisionBox box : riding.getPossibleMovementCollisionBoxCandidates()) {
-                Vec3 origin = BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player, box);
-                addPlayerEyes(eyes, trackedEyes, origin);
-            }
+        if (self.getRiding() == null) {
+            addPlayerEyes(eyes, trackedEyes, player.pickPosition());
+            return;
         }
+        // A passenger list can give the rider another seat, which it takes only at its next Entity#rideTick.
+        List<Vec3> seats = player.compensatedEntities.seatsRidersAtRideTick()
+                ? player.compensatedEntities.pickSeats()
+                : List.of();
+        if (seats.isEmpty()) seats = player.compensatedEntities.seatCandidates(self.getRiding());
+        for (Vec3 seat : seats) addPlayerEyes(eyes, trackedEyes, seat);
     }
 
     private void addPlayerEyes(List<Vec3> eyes, List<Vec3> trackedEyes, Vec3 origin) {
