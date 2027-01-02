@@ -281,7 +281,8 @@ public class CompensatedWorld {
         private final int transaction;
         private int loadedTransaction;
         private MotionHeightmap motionHeightmap;
-        private final List<ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate> blockEntities;
+        /** The packet's block entities until the column lands. */
+        private List<ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate> blockEntities;
         private static final AtomicReferenceArray<int[]> UNIFORM_BIOMES = new AtomicReferenceArray<>(1024);
         private static final AtomicReferenceArray<int[]> UNIFORM_BLOCK_BIOMES = new AtomicReferenceArray<>(1024);
         /** Per section, the 4x4x4 noise cells a wire before 26.4 sends, or 26.4's cell per block. */
@@ -3757,6 +3758,7 @@ public class CompensatedWorld {
                 for (var entity : chunk.blockEntities) applyClientBlockEntityData(dimension, entity);
                 player.checkManager.getSimulationProcessor().handleColumnLanded(chunkX, chunkZ, lastBeforeSend);
             }
+            chunk.blockEntities = List.of();
             if (terrainListener != null) terrainListener.columnLoaded(chunkX, chunkZ);
         });
     }

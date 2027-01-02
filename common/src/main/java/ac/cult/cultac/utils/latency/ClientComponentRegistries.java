@@ -31,11 +31,30 @@ import java.util.function.Supplier;
  */
 public final class ClientComponentRegistries {
     private final Map<String, RegistryTags.Payload> tags = new HashMap<>();
-    private Tags geometryTags;
+    private SharedValue<GeometryKey, Tags> geometryTags;
 
     private record ActionPath(ProtocolVersion source, ProtocolVersion client, ProtocolVersion model) {}
 
-    private final Map<ActionPath, Tags> actionTags = new HashMap<>();
+    private record GeometryKey(
+            RegistryTags.Payload blocks,
+            RegistryTags.Payload items,
+            RegistryTags.Payload fluids,
+            RegistryTags.Payload entities) {}
+
+    private record ActionKey(SharedValue<GeometryKey, Tags> geometry, ActionPath path) {}
+
+    private record InteractionsKey(Map<String, List<RegistryEntry>> received) {}
+
+    private record SimulationKey(
+            ProtocolVersion source,
+            ProtocolVersion client,
+            Set<String> features,
+            SharedValue.Instance<DataTables> defaults,
+            SharedValue.Instance<ItemRegistry> items,
+            SharedValue.Instance<InteractionRegistries> interactions,
+            SharedValue.Instance<HolderSets.Overlay> tags) {}
+
+    private final Map<ActionPath, SharedValue<ActionKey, Tags>> actionTags = new HashMap<>();
     /** The last {@link #clientTags} answer, which per-cell fluid queries repeat; cleared with {@link #actionTags}. */
     private Tags lastClientTags;
 
@@ -57,7 +76,9 @@ public final class ClientComponentRegistries {
     private ClientWorldRegistries worldRegistries;
     private DataTables simulationDefaults;
     private SimulationRegistries simulationRegistries;
+    private SharedValue<InteractionsKey, InteractionRegistries> interactions;
     private SimulationActions simulationActions;
+    private SharedValue<SimulationKey, Simulation> simulation;
 
     public ClientComponentRegistries() {
         this(ClientWorldView.RECEIVED);
@@ -89,6 +110,8 @@ public final class ClientComponentRegistries {
             ModelBlockStates states,
             BlockSimulator simulator) {}
 
+    private record Simulation(ModelBlockStates states, BlockSimulator simulator) {}
+
     /** One immutable binding per received registry/tag/feature generation, reused across actions. */
     public SimulationActions blockSimulatorActions(
             ProtocolVersion source, ProtocolVersion client, Set<String> features, DataTables defaults) {
@@ -101,20 +124,39 @@ public final class ClientComponentRegistries {
                 && previous.registries() == registries
                 && previous.tags() == tags
                 && previous.features().equals(features)) return previous;
-        var states = previous != null && previous.source() == source && previous.client() == client
-                ? previous.states()
-                : ModelBlockStates.project(source, client, ProtocolVersion.MODEL);
-        var simulator = BlockSimulator.create(
-                defaults.withEnabledFeatures(features),
-                registries.items(),
-                registries.interactions(),
-                BlockSimulatorWorldView::placementUnobstructed,
-                // Living-effect listeners have no field in the existing block-action result contract.
-                new ConsumableBehavior(contextUse -> {}),
-                tags);
-        simulationActions =
-                new SimulationActions(source, client, Set.copyOf(features), registries, tags, states, simulator);
+        var enabled = Set.copyOf(features);
+        simulation = SharedValue.of(
+                new SimulationKey(
+                        source,
+                        client,
+                        enabled,
+                        new SharedValue.Instance<>(defaults),
+                        new SharedValue.Instance<>(registries.items()),
+                        new SharedValue.Instance<>(registries.interactions()),
+                        new SharedValue.Instance<>(tags)),
+                ClientComponentRegistries::simulation);
+        simulationActions = new SimulationActions(
+                source,
+                client,
+                enabled,
+                registries,
+                tags,
+                simulation.get().states(),
+                simulation.get().simulator());
         return simulationActions;
+    }
+
+    private static Simulation simulation(SimulationKey key) {
+        return new Simulation(
+                ModelBlockStates.project(key.source(), key.client(), ProtocolVersion.MODEL),
+                BlockSimulator.create(
+                        key.defaults().value().withEnabledFeatures(key.features()),
+                        key.items().value(),
+                        key.interactions().value(),
+                        BlockSimulatorWorldView::placementUnobstructed,
+                        // Living-effect listeners have no field in the existing block-action result contract.
+                        new ConsumableBehavior(contextUse -> {}),
+                        key.tags().value()));
     }
 
     /** Bundled item defaults and this connection's received interaction definitions. */
@@ -122,26 +164,33 @@ public final class ClientComponentRegistries {
         if (simulationRegistries == null || simulationDefaults != defaults) {
             simulationRegistries = new SimulationRegistries(
                     defaults == DataTables.defaults() ? ItemUtil.modelItems() : new ItemRegistry(defaults),
-                    receivedInteractions(InteractionRegistries.defaults()));
+                    receivedInteractions());
             simulationDefaults = defaults;
         }
         return simulationRegistries;
     }
 
-    private InteractionRegistries receivedInteractions(InteractionRegistries bindings) {
+    private InteractionRegistries receivedInteractions() {
         // The existing older-model registry producer retains model defaults for these
         // families. Received older NBT stays opaque until its schema is projected.
-        if (receivedRegistryVersion == null || !receivedRegistryVersion.isModel()) return bindings;
-        var result = bindings;
+        if (receivedRegistryVersion == null || !receivedRegistryVersion.isModel())
+            return InteractionRegistries.defaults();
+        var received = new HashMap<String, List<RegistryEntry>>();
         for (String registry :
                 List.of("enchantment", "instrument", "jukebox_song", "block_transformer", "block_state_provider")) {
             var entries = receivedRegistries.get("minecraft:" + registry);
-            if (entries == null) continue;
-            var values = new LinkedHashMap<String, byte[]>();
-            for (var entry : entries) values.put(entry.name(), entry.data());
-            result = result.withEncodedRegistry(registry, values);
+            if (entries != null) received.put(registry, entries);
         }
-        return result;
+        interactions = SharedValue.of(new InteractionsKey(Map.copyOf(received)), key -> {
+            var result = InteractionRegistries.defaults();
+            for (var registry : key.received().entrySet()) {
+                var values = new LinkedHashMap<String, byte[]>();
+                for (var entry : registry.getValue()) values.put(entry.name(), entry.data());
+                result = result.withEncodedRegistry(registry.getKey(), values);
+            }
+            return result;
+        });
+        return interactions.get();
     }
 
     /** Immutable received memberships; null means this registry has not received a replacement. */
@@ -250,6 +299,7 @@ public final class ClientComponentRegistries {
                 reset.put("minecraft:worldgen/biome", RegistryTags.Payload.EMPTY);
             if (configurationRegistries.containsKey(ClientWorldRegistries.PAINTINGS))
                 reset.put(ClientWorldRegistries.PAINTINGS, RegistryTags.Payload.EMPTY);
+            configurationRegistries.replaceAll((registry, entries) -> SharedValue.received(entries));
             received = Map.copyOf(configurationRegistries);
         }
         if (pendingTags == null)
@@ -277,7 +327,9 @@ public final class ClientComponentRegistries {
             configurationRegistries = null;
             simulationDefaults = null;
             simulationRegistries = null;
+            interactions = null;
             simulationActions = null;
+            simulation = null;
             simulatorTags.clear(); // Dynamic biome tag IDs may name different entries in the new contents.
             lastSimulatorTags = null;
         }
@@ -314,7 +366,9 @@ public final class ClientComponentRegistries {
         receivedRegistryVersion = null;
         simulationDefaults = null;
         simulationRegistries = null;
+        interactions = null;
         simulationActions = null;
+        simulation = null;
         if (worldRegistries != null) worldRegistries.fallback(dimensions);
     }
 
@@ -358,7 +412,7 @@ public final class ClientComponentRegistries {
         if (updateWorld && worldRegistries != null) packet.tags().forEach(worldRegistries::applyTags);
         if (packet.tags().entrySet().stream()
                 .allMatch(entry -> samePayload(entry.getValue(), tags.get(entry.getKey())))) return;
-        tags.putAll(packet.tags());
+        packet.tags().forEach((registry, payload) -> tags.put(registry, SharedValue.received(payload)));
         geometryTags = null;
         actionTags.clear();
         lastClientTags = null;
@@ -367,28 +421,42 @@ public final class ClientComponentRegistries {
     }
 
     private static boolean samePayload(RegistryTags.Payload current, RegistryTags.Payload previous) {
-        if (previous == null) return false;
-        // Reordering the same native map changes the winner of a valid Via tag
-        // rename collision, so order participates in this received generation.
-        return current.entries().entrySet().stream()
-                .toList()
-                .equals(previous.entries().entrySet().stream().toList());
+        return current.equals(previous);
     }
 
     public Tags geometryTags() {
+        return geometry().get();
+    }
+
+    private SharedValue<GeometryKey, Tags> geometry() {
         if (geometryTags == null)
-            geometryTags = new Tags(
-                    exportTags("minecraft:block", tags.get("minecraft:block")),
-                    exportTags("minecraft:item", tags.get("minecraft:item")),
-                    exportTags("minecraft:fluid", tags.get("minecraft:fluid")),
-                    exportTags("minecraft:entity_type", tags.get("minecraft:entity_type")));
+            geometryTags = SharedValue.of(
+                    new GeometryKey(
+                            tags.get("minecraft:block"),
+                            tags.get("minecraft:item"),
+                            tags.get("minecraft:fluid"),
+                            tags.get("minecraft:entity_type")),
+                    key -> new Tags(
+                            exportTags("minecraft:block", key.blocks()),
+                            exportTags("minecraft:item", key.items()),
+                            exportTags("minecraft:fluid", key.fluids()),
+                            exportTags("minecraft:entity_type", key.entities())));
         return geometryTags;
     }
 
     /** Server keys, including empty memberships, precede the vendor's exact generated tags. */
     public Tags actionTags(ProtocolVersion source, ProtocolVersion client, ProtocolVersion model) {
-        return actionTags.computeIfAbsent(
-                new ActionPath(source, client, model), key -> project(geometryTags(), source, client, model));
+        return actionTags
+                .computeIfAbsent(
+                        new ActionPath(source, client, model),
+                        path -> SharedValue.of(
+                                new ActionKey(geometry(), path),
+                                key -> project(
+                                        key.geometry().get(),
+                                        key.path().source(),
+                                        key.path().client(),
+                                        key.path().model())))
+                .get();
     }
 
     public HolderSets.Overlay blockSimulatorTags(ProtocolVersion source, ProtocolVersion client, DataTables defaults) {
@@ -430,7 +498,7 @@ public final class ClientComponentRegistries {
                     defaults.tags().keySet().stream()
                             .filter(key -> key.startsWith(registry + ":"))
                             .forEach(key -> received.putIfAbsent(key, Set.of()));
-            return HolderSets.Overlay.differingFrom(defaults, received);
+            return SharedValue.received(HolderSets.Overlay.differingFrom(defaults, received));
         });
     }
 

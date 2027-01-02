@@ -5,6 +5,7 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.interaction.SimInteraction;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.crash.CrashC;
@@ -787,9 +788,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (tickMove) vehicles.onTickMoveGround(root, !claimsAir);
         // ClientPacketListener#handleMoveVehicle answers between two ticks: an answer is no tick's move.
         if (fromClientTick && !teleport.isTeleport()) {
-            state.clientTickVehicleMoveThisClientTick = true;
-            state.receivedMovementThisClientTick = true;
-            state.sentPositionCache.onTickVehicleMovement();
+            markTickVehicleMove(player);
         }
 
         // LocalPlayer#tick sends one vehicle move per client tick, after the root's own tick.
@@ -956,6 +955,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         root.interpolateBeforeLocalTravel(player);
     }
 
+    /** LocalPlayer#sendChanges sends the root's move once per tick; the engine may withhold it. */
+    private static void markTickVehicleMove(CultPlayer player) {
+        PacketStateData state = player.packetStateData;
+        state.clientTickVehicleMoveThisClientTick = true;
+        state.receivedMovementThisClientTick = true;
+        state.sentPositionCache.onTickVehicleMovement();
+        player.checkManager.getCheck(BadPacketsR.class).onTickVehicleMove();
+    }
+
     /** A MoveVehicle that is neither a teleport answer nor a checkable LocalPlayer#tick move of this client's root. */
     private static void rejectVehicleMove(
             PacketReceiveEvent<ServerboundMoveVehicle> event,
@@ -983,9 +991,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
         if (fromClientTick) {
             if (root != null) interpolateBeforeLocalTravel(player, root);
-            state.clientTickVehicleMoveThisClientTick = true;
-            state.receivedMovementThisClientTick = true;
-            state.sentPositionCache.onTickVehicleMovement();
+            markTickVehicleMove(player);
         }
     }
 

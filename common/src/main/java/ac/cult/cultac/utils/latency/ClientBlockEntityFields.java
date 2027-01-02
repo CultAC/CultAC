@@ -7,12 +7,31 @@ import ac.cult.blocksim.engine.BlockEntityData;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Only packet fields read by client action, signal or collision prediction. */
 final class ClientBlockEntityFields {
+    private record Fields(String type, NbtValue.Compound saved) {}
+
+    /** Signs, whose fields are three flags, and each type's fields of an empty tag. */
+    private static final Map<Fields, BlockEntityData> COMMON = new ConcurrentHashMap<>();
+
     private ClientBlockEntityFields() {}
 
     static BlockEntityData load(String type, NbtValue.Compound tag) {
+        var fields = new Fields(type, savedFields(type, tag));
+        var common = COMMON.get(fields);
+        if (common != null) return common;
+        return isSign(type) || tag.values().isEmpty()
+                ? COMMON.computeIfAbsent(fields, ClientBlockEntityFields::data)
+                : data(fields);
+    }
+
+    private static boolean isSign(String type) {
+        return type.equals("minecraft:sign") || type.equals("minecraft:hanging_sign");
+    }
+
+    private static NbtValue.Compound savedFields(String type, NbtValue.Compound tag) {
         var saved = new HashMap<String, NbtValue>();
         switch (type) {
             case "minecraft:comparator" -> saveInteger(saved, tag, "OutputSignal");
@@ -29,11 +48,16 @@ final class ClientBlockEntityFields {
                         (bool(tag.values().get("powered")) ? 1 : 0)));
             default -> saved.putAll(ClientContainerFields.load(type, tag).values());
         }
-        var nbt = new NbtValue.Compound(saved);
+        return new NbtValue.Compound(saved);
+    }
+
+    private static BlockEntityData data(Fields loaded) {
+        String type = loaded.type();
+        var nbt = loaded.saved();
         var fields = NbtJson.encode(nbt).getAsJsonObject();
-        if (type.equals("minecraft:sign") || type.equals("minecraft:hanging_sign")) {
+        if (isSign(type)) {
             for (String key : List.of("is_waxed", "front_has_commands", "back_has_commands"))
-                fields.addProperty(key, bool(saved.get(key)));
+                fields.addProperty(key, bool(nbt.values().get(key)));
         }
         if (type.equals("minecraft:shulker_box")) {
             fields.addProperty("animation_status", "CLOSED");

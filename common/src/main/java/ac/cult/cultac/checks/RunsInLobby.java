@@ -9,9 +9,12 @@ import java.lang.annotation.Target;
 
 /**
  * The check flags and withholds packets where a server's companion turned CultAC's checks off too: its evidence needs
- * none of the model that {@link LobbyMode} may stop. Any other check records nothing there.
+ * none of the model that {@link LobbyMode} may stop, unless {@link #readsModel}. Any other check records nothing there.
  */
 @Inherited
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)
-public @interface RunsInLobby {}
+public @interface RunsInLobby {
+    /** The check reads the model, so it stops in a lobby and runs where only the server's checks are off. */
+    boolean readsModel() default false;
+}

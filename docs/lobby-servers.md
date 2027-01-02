@@ -40,14 +40,15 @@ With both settings on, or with `disable-server-checks` on a server the cloud doe
 | Recording and upload of the player's packets | Findings and staff bans the cloud service sends |
 | Hiding other players' health | `/cult` commands, alerts, menus and spectator hiding |
 
-CrashB and ExploitF need tracked state and stop with the rest. ExploitB keeps its limits on a book's text and leaves out
-whether the book is held. CrashH drops the longer command suggestions only an operator may ask for without a flag, as
-the operator level is not tracked. `incoming-packet-threshold` is not enforced. The tab list is not tracked either, so a
-`/cult` command run there may not find a player by the nickname shown there; their account name always works.
+CrashB and ExploitF need tracked state and stop here; with only the server checks off, CrashB stays. ExploitB keeps its
+limits on a book's text and leaves out whether the book is held. CrashH drops the longer command suggestions only an
+operator may ask for without a flag, as the operator level is not tracked. `incoming-packet-threshold` is not enforced.
+The tab list is not tracked either, so a `/cult` command run there may not find a player by the nickname shown there;
+their account name always works.
 
 With only `disable-server-checks` on, while the cloud records the player:
 
-- The same checks stay, and no other check flags, alerts, sets back or punishes.
+- The same checks and CrashB stay, and no other check flags, alerts, sets back or punishes.
 - Apart from the packets those checks stop, the server receives what the client sent, and CultAC corrects nothing.
 - The simulation, the tracking and the pings go on, as the recordings need them. So do the kicks that are no check: for
   pings left unanswered or answered out of turn. `packet-spam-threshold` counts only the packets the kept checks stop.
