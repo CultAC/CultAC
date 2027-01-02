@@ -53,6 +53,11 @@ public class PredictionResult {
     @ToString.Exclude
     boolean javaClimbBoost;
 
+    /** The move is the one of a glider that swam, whose velocity takes the drag of the liquid. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean gliderSwam;
+
     /**
      * Velocities whose water hop ran before the column callbacks. Empty when every probe was blocked,
      * null when the commit left the hop to MovementModifiers.

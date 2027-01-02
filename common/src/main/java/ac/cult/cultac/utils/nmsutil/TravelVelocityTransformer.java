@@ -82,7 +82,7 @@ public final class TravelVelocityTransformer {
 
                 // Water/lava overrides gliding status
                 if (result.getSimulationContext().usesFallFlyingMovement() && !inWater && !inLava) {
-                    frictions.add(movedVelocity);
+                    if (!result.isGliderSwam()) frictions.add(movedVelocity);
                     continue;
                 }
 

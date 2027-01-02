@@ -190,7 +190,7 @@ public final class ReportedKeyInput {
 
     private static List<Vec3> waterTravelInputs(CultPlayer player, PredictionResult result, InputMode mode) {
         SimulationContext context = result.getSimulationContext();
-        if (!keysDecideLiquidTravel(player, context)) return null;
+        if (context.usesFallFlyingMovement() || !keysDecideSwim(player, context)) return null;
         float[] speeds = context.getWaterMoveRelativeSpeeds(
                 player, context.getSprintOutcome(player, result.getInitialStartingVel()));
         return travelInputs(player, context, speeds, mode, null);
@@ -201,7 +201,22 @@ public final class ReportedKeyInput {
      * LivingEntity#travelInWater or travelInLava. Null when the tick's state does not decide that input.
      */
     public static List<Vec3> liquidTravelInputs(CultPlayer player, SimulationContext context, PredVector candidate) {
-        if (!keysDecideLiquidTravel(player, context)) return null;
+        if (context.usesFallFlyingMovement()) return null;
+        boolean dry = context.getWorldData().getInWater() == DesyncStatus.FALSE;
+        return liquidInputs(player, context, candidate, dry ? InputMode.ON_FOOT : InputMode.DEFAULT);
+    }
+
+    /**
+     * {@link #liquidTravelInputs} of a glider, which LivingEntity#travel swims before it asks for a glide.
+     * Entity#isVisuallyCrawling asks for a box out of water, so LocalPlayer#modifyInput applies no crawl slowdown.
+     */
+    static List<Vec3> glidingLiquidTravelInputs(CultPlayer player, SimulationContext context, PredVector candidate) {
+        return liquidInputs(player, context, candidate, InputMode.WADING);
+    }
+
+    private static List<Vec3> liquidInputs(
+            CultPlayer player, SimulationContext context, PredVector candidate, InputMode mode) {
+        if (!keysDecideSwim(player, context)) return null;
         WorldData world = context.getWorldData();
         float[] water = world.getInWater() == DesyncStatus.FALSE
                 ? new float[0]
@@ -209,7 +224,6 @@ public final class ReportedKeyInput {
         boolean lava = world.getInLava() != DesyncStatus.FALSE;
         float[] speeds = Arrays.copyOf(water, water.length + (lava ? 1 : 0));
         if (lava) speeds[water.length] = context.getMoveRelativeSpeed(player, false, false, true);
-        InputMode mode = world.getInWater() == DesyncStatus.FALSE ? InputMode.ON_FOOT : InputMode.DEFAULT;
         return travelInputs(player, context, speeds, mode, null);
     }
 
@@ -661,13 +675,12 @@ public final class ReportedKeyInput {
     }
 
     /** Whether the keys alone decide the input LivingEntity#travelInWater or travelInLava adds this tick. */
-    private static boolean keysDecideLiquidTravel(CultPlayer player, SimulationContext context) {
+    private static boolean keysDecideSwim(CultPlayer player, SimulationContext context) {
         return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6)
                 && !player.isBedrockMovement()
                 && player.cameraEntity.isSelf()
                 && context.getVehicle() == null
                 && !player.isFlying
-                && !context.usesFallFlyingMovement()
                 && context.getWorldData().getStuckSpeed().getUnknownStuckSpeedMultiplier() == null;
     }
 
