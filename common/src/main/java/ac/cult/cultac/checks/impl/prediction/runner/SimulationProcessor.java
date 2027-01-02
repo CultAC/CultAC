@@ -2546,6 +2546,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.checkManager.getListener(JavaAutoJump.class).onExemptNoPositionTick(result);
             // An exempt tick completes no prediction, yet the client's tick still passes.
             this.player.lastInstanceManager.tick();
+            // Player#tick ends with updatePlayerPose in every tick, here where the client last reported itself.
+            if (!this.player.inVehicle()) this.player.refreshPlayerPose();
             if (!this.player.cameraEntity.isSelf()) this.consumeStuckSpeedUnpredicted();
             else this.settleStuckSpeedOfUnjudgedTick(result, flyingThroughTravel);
             if (this.player.isFlying) this.lastFlying.reset();
