@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
@@ -335,7 +336,9 @@ public final class JavaMovementEngine implements MovementEngine {
         if (context.getKeys().jump() && VelocityTransformer.reportsJumping(player, context)) return true;
         if (!result.getCollideAxisData().couldCollideHorizontally()) return false;
         return result.getCollideAxisData().getX().isLikelyCollide() && !CultMath.equal(attempted.x, movement.x)
-                || result.getCollideAxisData().getZ().isLikelyCollide() && !CultMath.equal(attempted.z, movement.z);
+                || result.getCollideAxisData().getZ().isLikelyCollide() && !CultMath.equal(attempted.z, movement.z)
+                // The accepted input stops at the wall the keys push into.
+                || ClientHorizontalCollision.pushedIntoWall(result);
     }
 
     private static PredictionCommit commitNextTick(

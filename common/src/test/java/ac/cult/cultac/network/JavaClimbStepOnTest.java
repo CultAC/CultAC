@@ -71,6 +71,33 @@ class JavaClimbStepOnTest {
         }
     }
 
+    @Test
+    void keysAlongATouchedWallClimbTheLadderBehindIt() throws Exception {
+        PredictionResult climb = keysAlongTheWall(0.0);
+        assertTrue(exact(climb), describe(climb));
+    }
+
+    @Test
+    void pastTheSlideOfThoseKeysFlags() throws Exception {
+        PredictionResult faster = keysAlongTheWall(0.06);
+        assertFalse(exact(faster), describe(faster));
+    }
+
+    /** The body touches the wall from the start, so only the keys push into it. */
+    private static PredictionResult keysAlongTheWall(double extra) throws Exception {
+        try (var f = fixture(ClientVersion.V_1_21_11, true)) {
+            f.place(new Vec3(1.0 - 0.3F, FLOOR_Y, 0.9), new Vec3(0, -0.08 * 0.98F, 0.07));
+            f.player.xRot = -48.0F;
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            double z = 0.07 + 0.098 * Math.cos(Math.toRadians(48.0));
+            Vec3 end = new Vec3(1.0 - 0.3F, FLOOR_Y, 0.9 + z);
+            PredictionResult walk = f.tick(end, true);
+            assertTrue(exact(walk), describe(walk));
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            return f.tick(end.add(0, CLIMB, z * (0.6F * 0.91F) + extra), false);
+        }
+    }
+
     private static PredictionResult slide(boolean ladder, double extra) throws Exception {
         try (var f = fixture(ClientVersion.V_26_2, ladder)) {
             Vec3 end = reachWall(f);
