@@ -57,6 +57,8 @@ class JavaEntityPushTest {
     private static final Vec3 AWAY = new Vec3(4.5, FLOOR_Y, 4.5);
 
     private static final int RIDER = 101;
+    /** Beside a player seated on an armor stand at {@link #START}. */
+    private static final Vec3 SEAT_SIDE = START.add(0, 1, 0.5);
 
     /**
      * A passenger Rot proves that ClientLevel ticked the shared vehicle, even before its column is available.
@@ -227,6 +229,32 @@ class JavaEntityPushTest {
                 f.place(STANDING, Vec3.ZERO);
                 assertExact(f.tick(STANDING, false));
                 assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+            }
+        }
+    }
+
+    /** Entity#rideTick zeroes the delta before the entities after the vehicle push, so one tick's pushes are left. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_4"})
+    void aDismountKeepsThePushOfTheLastRideTick(ClientVersion client) throws Exception {
+        for (int pushes : new int[] {0, 1, 3}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client);
+                    var ignored = JavaTickFixture.observeOnly()) {
+                f.place(START, Vec3.ZERO);
+                f.input(NONE);
+                f.player.compensatedEntities.addEntity(100, EntityTypeIds.ARMOR_STAND, START, 0, 0, 0);
+                f.player.compensatedEntities.addEntity(RIDER, EntityTypeIds.ZOMBIE, SEAT_SIDE, 0, 0, 0);
+                f.setPassengers(100, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.rideTick();
+                f.rideTick();
+                Vec3 seat = f.player.compensatedEntities.lastRideTickSeat();
+                f.setPassengers(100, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                PredictionResult first = f.tick(seat.add(0, FIRST_FALL, pushes * PUSH), false);
+                assertEquals(pushes < 3, exact(first), describe(first));
             }
         }
     }
