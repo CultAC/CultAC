@@ -233,6 +233,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean rideTicked;
     // The item use that slowed the xxa and zza of the last LocalPlayer#aiStep; NONE when it ran as a passenger.
     private ClientItemUseState.Snapshot lastInputItemUse = ClientItemUseState.Snapshot.NONE;
+    // LocalPlayer#modifyInput's slow factor for the xxa and zza of a passenger's last aiStep, which may not apply in water.
+    private float lastRideInputSlow = 1.0F;
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
     @Nullable
     private Set<Vec3> startingVelsBeforeRide;
@@ -2176,6 +2178,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void recordRideTick() {
         this.rideTicked =
                 !this.player.isBedrockMovement() && this.player.compensatedEntities.playerEntity.getRiding() != null;
+        // LivingEntity#isVisuallySwimming: the FALL_FLYING pose of a glide the server ended crawls until this tick's end.
+        this.lastRideInputSlow = this.rideTicked && this.player.pose == Pose.FALL_FLYING && !this.player.isGliding
+                ? (float) this.player.compensatedEntities.getSelf().sneakingSpeed.value()
+                : 1.0F;
         if (!this.rideTicked) {
             this.rideTickStuckSpeeds = 0;
             this.passengerRideTick.clearBoat();
@@ -4528,6 +4534,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             context.setServerUseTracked(player.itemUseBurst.tracking());
             if (riding != null) context.setRiderInputItemUse(this.lastInputItemUse);
         }
+        if (riding != null) context.setRiderInputSlow(this.lastRideInputSlow);
         context.setSprintModifier(this.sprintModifierAtTravel(player, riding));
         context.setSlowFallingAmplifier(player.compensatedEntities.getSlowFallingAmplifier());
         if (riding instanceof PacketEntityStrider strider)

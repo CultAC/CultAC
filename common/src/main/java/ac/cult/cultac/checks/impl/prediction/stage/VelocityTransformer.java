@@ -361,7 +361,9 @@ public class VelocityTransformer {
         }
 
         List<Vec3> inputVectors = exactRideableInputVectors(player, riddenInput);
-        for (float itemUse : new float[] {use.requiredMultiplier(), use.slowestMultiplier()}) {
+        float slow = simulationContext.getRiderInputSlow();
+        for (float itemUse :
+                new float[] {use.requiredMultiplier(), use.slowestMultiplier(), use.legalMultiplier() * slow}) {
             if (itemUse == use.legalMultiplier()) continue;
             riddenInput = getExactControlledRideableInput(player, vehicle, itemUse);
             for (Vec3 vector : exactRideableInputVectors(player, riddenInput)) {
