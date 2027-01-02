@@ -73,6 +73,81 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** Entity#move stops a velocity's fall on the floor the client kept, and LocalPlayer#sendPosition sends nothing. */
+    @Test
+    void aFallVelocityOnKeptTerrainIsTaken() throws Exception {
+        for (boolean longFall : new boolean[] {false, true}) {
+            try (var f = longFall ? teleportedAfterAFall() : teleportedTo(FAR)) {
+                move(f, FAR, false);
+                move(f, FAR, true);
+                f.pongThrough(f.velocity(new Vec3(0, -0.0783739241897089, 0)));
+                f.tickEnd();
+                assertEquals(0, f.player.checkManager.getKnockbackHandler().violations, "long fall " + longFall);
+            }
+        }
+    }
+
+    @Test
+    void aPushIgnoredOnKeptTerrainFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            standOnKeptTerrain(f, FAR);
+            f.pongThrough(f.velocity(new Vec3(0.5, -0.0783739241897089, 0)));
+            f.tickEnd();
+            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
+        }
+    }
+
+    /** Entity#collide stops the input toward the wall the client stands against and leaves the one along it. */
+    @Test
+    void walkingAlongAWallOfKeptTerrainRaisesNoFlag() throws Exception {
+        double along = GROUND_WALK / 0.98 * Math.sqrt(0.5);
+        PredictionResult walk = firstMoveAtWall(0.0D, along, true);
+        assertTrue(walk.getFlags().isEmpty(), describe(walk));
+        assertFalse(firstMoveAtWall(0.05D, along, true).getFlags().isEmpty(), "short of the block");
+        assertFalse(firstMoveAtWall(0.0D, along, false).getFlags().isEmpty(), "without the client's collision");
+        assertFalse(firstMoveAtWall(0.0D, 1.3 * along, true).getFlags().isEmpty(), "faster than the keys");
+    }
+
+    /** The first move after a teleport to {@code gap} short of a block's side, with the keys toward and along it. */
+    private static PredictionResult firstMoveAtWall(double gap, double along, boolean collides) throws Exception {
+        return firstMoveAtWall(new Vec3(Math.floor(FAR.x) + 1 - 0.6F / 2.0D - gap, FAR.y, FAR.z), along, collides, false);
+    }
+
+    /** The side of a block in a column the server sent as air stops nobody. */
+    @Test
+    void walkingAlongAWallInASentColumnFlags() throws Exception {
+        double along = GROUND_WALK / 0.98 * Math.sqrt(0.5);
+        Vec3 at = new Vec3(9 * 16 - 0.6F / 2.0D, FAR.y, FAR.z + 4);
+        PredictionResult unsent = firstMoveAtWall(at, along, true, false);
+        assertTrue(unsent.getFlags().isEmpty(), describe(unsent));
+        assertFalse(firstMoveAtWall(at, along, true, true).getFlags().isEmpty(), "the wall's column is sent");
+    }
+
+    private static PredictionResult firstMoveAtWall(Vec3 at, double along, boolean collides, boolean wallSent)
+            throws Exception {
+        try (var f = teleportedTo(at)) {
+            if (wallSent) applyColumn(f, at.add(1, 0, 0), false);
+            f.input(new ServerboundPlayerInput(true, false, true, false, false, false, false));
+            Vec3 to = at.add(0, 0, along);
+            var packet = new ServerboundMovePlayer(
+                    to.x, to.y, to.z, f.player.xRot, f.player.yRot, false, collides, true, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
+            f.tickEnd();
+            return f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        }
+    }
+
+    /** Teleported in the middle of a fall longer than the default safe_fall_distance. */
+    private static JavaTickFixture teleportedAfterAFall() throws Exception {
+        JavaTickFixture f = new JavaTickFixture();
+        settle(f);
+        Vec3 top = ORIGIN.add(0, 20, 0);
+        f.place(top, Vec3.ZERO);
+        for (int tick = 1; tick <= 12; tick++) f.tick(top.add(0, fall(tick), 0), false);
+        f.teleport(FAR, new RelativeFlag(0));
+        return f;
+    }
+
     /** A full-speed ground walk after a held claim made in cobwebs moves four times what the kept multiplier allows. */
     @Test
     void anUnscaledWalkAfterAHeldClaimFromCobwebsFlags() throws Exception {

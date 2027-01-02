@@ -266,7 +266,7 @@ class RejectedTickEndCaptureTest {
             closeTick();
         }
 
-        /** A tick end the timer rejects; with {@code setback}, Timer's setback threshold is below its violations. */
+        /** A tick end the timer rejects; {@code setback} sets Timer's setback threshold below or above its violations. */
         void rejectedEnd(boolean setback) throws Exception {
             TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
             boolean enabled = timer.isEnabled();
@@ -278,7 +278,7 @@ class RejectedTickEndCaptureTest {
             long savedBalance = balance.getLong(timer);
             double savedThreshold = threshold.getDouble(timer);
             balance.setLong(timer, System.nanoTime() + 60_000_000_000L);
-            if (setback) threshold.setDouble(timer, -1);
+            threshold.setDouble(timer, setback ? -1 : Double.MAX_VALUE);
             int before = f.player.packetStateData.acceptedClientTick;
             try {
                 send(
@@ -581,6 +581,7 @@ class RejectedTickEndCaptureTest {
         try (Client c = client()) {
             List<Integer> rejectedAt = List.of(597, 598, 599, 600, 601, 1197, 1198, 1199, 1200, 1201);
             for (int i = 0; i < 1210; i++) {
+                if (i % 50 == 25) c.f.resetTimerBalances();
                 if (rejectedAt.contains(i)) c.rejectedEnd();
                 else c.end();
             }

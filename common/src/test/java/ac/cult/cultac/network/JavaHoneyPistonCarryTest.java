@@ -16,6 +16,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -139,6 +140,43 @@ class JavaHoneyPistonCarryTest {
         }
     }
 
+    /** The travel leaves the honey, which still supports the player: Entity#checkSupportingBlock looks back along it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_4"})
+    void aHoneyBlockCarriesThePlayerWhoWalksOffItUpOntoTheFloorBehindIt(ClientVersion version) throws Exception {
+        for (double past : new double[] {0.0, 0.05}) {
+            Vec3 at = new Vec3(0.5, FLOOR_Y - 0.0625, 2.15);
+            try (var f = pushed(version, "honey_block", at, new Vec3(0, -FALL, 0))) {
+                f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+                double own = 0.098;
+                if (version.isOlderThan(ClientVersion.V_26_3)) {
+                    at = at.add(0, 0, own);
+                    assertExact(f.tick(at, true));
+                    own = own * (0.6F * 0.91F) + 0.0196;
+                }
+                var carried = f.tick(at.add(0, 0.0625, 0.5 + own + past), version.isOlderThan(ClientVersion.V_26_3));
+                if (past == 0.0) assertExact(carried);
+                else assertFalse(exact(carried));
+            }
+        }
+    }
+
+    /** The travel steps the player from above the honey onto the floor behind it. */
+    @Test
+    void aHoneyBlockCarriesThePlayerWhoStepsOffItBack() throws Exception {
+        for (double past : new double[] {0.0, 0.05}) {
+            Vec3 at = new Vec3(0.5, FLOOR_Y, 3.65);
+            try (var f = pulledOnto(at, 0.1)) {
+                f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+                var carried = f.tick(at.add(0, 0, 0.1 + 0.098 - 0.5 - past), false);
+                if (past == 0.0) assertExact(carried);
+                else assertFalse(exact(carried));
+            }
+        }
+    }
+
     /** Neither standing nor crouching fits inside the honey, so nothing slows the input of the player who walks there. */
     @ParameterizedTest
     @ValueSource(doubles = {0.0, 0.02})
@@ -214,6 +252,15 @@ class JavaHoneyPistonCarryTest {
         world.updateBlock(new BlockPos(0, FLOOR_Y - 1, 3), honey);
         for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
         JavaPistonSlimeLaunchTest.blockEvent(f, piston, 1, Direction.SOUTH.get3DDataValue(), base);
+        return f;
+    }
+
+    /** A player {@code at} the height of the floor over the two honey blocks a sticky piston starts to pull north. */
+    private static JavaTickFixture pulledOnto(Vec3 at, double speed) throws Exception {
+        var f = pulled(ClientVersion.V_26_4, new Vec3(0.3F, FLOOR_Y - 1, 3.7));
+        int obsidian = REGISTRY.block("minecraft:obsidian").defaultState();
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y - 1, 4), obsidian);
+        f.place(at, new Vec3(0, -FALL, speed));
         return f;
     }
 

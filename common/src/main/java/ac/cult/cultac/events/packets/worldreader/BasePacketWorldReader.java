@@ -81,7 +81,10 @@ public class BasePacketWorldReader {
         int bundled = event.flushPing();
         Runnable apply = () -> player.compensatedWorld.applyClientTime(packet);
         if (bundled > 0) player.latencyUtils.addRealTimeTask(bundled, apply);
-        else player.latencyUtils.addRealTimeTaskNext(apply);
+        else {
+            player.latencyUtils.addRealTimeTaskNow(() -> player.compensatedWorld.onClientTimeMayArrive(packet));
+            player.latencyUtils.addRealTimeTaskNext(apply);
+        }
     }
 
     @CultPacketHandler

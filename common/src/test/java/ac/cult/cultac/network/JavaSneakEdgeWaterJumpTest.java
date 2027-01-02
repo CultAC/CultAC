@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A sprint-swimmer on the floor of a deep pool, held by shift at the floor's x = 9 edge, who presses jump while
@@ -61,6 +62,63 @@ class JavaSneakEdgeWaterJumpTest {
     void theWholeDeltaWithoutJumpFlags(ClientVersion version) throws Exception {
         PredictionResult rise = holdThenJump(version, SWIM_SHIFT, 0.0);
         assertFalse(rise.getFlags().isEmpty(), describe(rise));
+    }
+
+    /**
+     * LocalPlayer#aiStep sinks a shift-holding swimmer before LivingEntity#aiStep zeroes a y under 0.003, so a y that
+     * small stays in the delta the edge holds, and the hidden x leaves the edge with shift.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSinkingSwimmersSmallYKeepsTheVelocityTheEdgeHides(boolean jump) throws Exception {
+        PredictionResult release = holdSinkingThenRelease(jump, 1.0);
+        assertTrue(exact(release), describe(release));
+    }
+
+    /** The same release at 1.3 times the hidden velocity and input. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSinkingSwimmersReleaseBeyondTheHiddenVelocityFlags(boolean jump) throws Exception {
+        PredictionResult release = holdSinkingThenRelease(jump, 1.3);
+        assertFalse(release.getFlags().isEmpty(), describe(release));
+    }
+
+    private static PredictionResult holdSinkingThenRelease(boolean jump, double factor) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            deepPool(f);
+            f.player.xRot = YAW;
+            f.player.yRot = 20.0F;
+            double x = 9.27;
+            double y = FLOOR_Y + 0.5;
+            f.place(new Vec3(x, y, 0.5), Vec3.ZERO);
+            f.input(SWIM);
+            var sprint = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
+            new PacketEntityAction()
+                    .onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, sprint), f.player, sprint);
+            double input = ClientMoveInput.of(f, SWIM, 1.0F, 0.02F, YAW).x;
+            double lookY = ReachUtils.getLook(f.player, YAW, 20.0F).getY();
+            x += input;
+            y += lookY * 0.085;
+            PredictionResult swum = f.tick(new Vec3(x, y, 0.5), false);
+            assertTrue(exact(swum), describe(swum));
+
+            double velocityX = 0.05;
+            double velocityY = -9.5E-4;
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(velocityX, velocityY, 0.0));
+            f.input(jump ? SWIM_SHIFT_JUMP : SWIM_SHIFT);
+            double deltaY = velocityY - 0.04F;
+            if (jump) deltaY += 0.04F;
+            deltaY += (lookY - deltaY) * 0.085;
+            y += deltaY;
+            PredictionResult held = f.tick(new Vec3(x, y, 0.5), false);
+            assertTrue(exact(held), describe(held));
+
+            velocityX = (velocityX + input) * 0.9F;
+            velocityY = deltaY * 0.8F;
+            f.input(SWIM);
+            deltaY = velocityY + (lookY - velocityY) * 0.085;
+            return f.tick(new Vec3(x + (velocityX + input) * factor, y + deltaY, 0.5), false);
+        }
     }
 
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {

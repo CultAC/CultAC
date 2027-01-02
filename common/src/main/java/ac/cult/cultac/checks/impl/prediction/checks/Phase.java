@@ -16,6 +16,7 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
@@ -191,7 +192,7 @@ public class Phase extends Check implements PostPredictionListener {
                     if (!bedrock
                             && (BlockIds.is(state, BlockIds.MOVING_PISTON)
                                     || player.compensatedWorld.pistons.movedOnLastClientTick(blockPos))
-                            && wasShovedInto(box)) continue;
+                            && wasShovedInto(newBox, box, blockPos)) continue;
 
                     // Simply resync if the player has ghost blocks.
                     if (!bedrock && entersNothingInClientLevel(newBox, location)) {
@@ -250,10 +251,10 @@ public class Phase extends Check implements PostPredictionListener {
 
     /**
      * Whether a push of PistonMovingBlockEntity#moveCollidedEntities or #fixEntityWithinPistonBase may have left the
-     * player inside {@code moving} before the travel. The push ignores the moving blocks that move its way, which the
-     * server may have put down before the travel.
+     * player inside {@code moving}: before the travel, or from 26.3 after it, at {@code newBox}. The push ignores the
+     * moving blocks that move its way, which the server may have put down before the travel.
      */
-    private boolean wasShovedInto(SimpleCollisionBox moving) {
+    private boolean wasShovedInto(SimpleCollisionBox newBox, SimpleCollisionBox moving, BlockPos pos) {
         CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
         // From 26.3 the query leaves out an overlap within the epsilon, which AABB#intersects counts.
         SimpleCollisionBox push = pistons.pushOnLastClientTick(
@@ -268,7 +269,15 @@ public class Phase extends Check implements PostPredictionListener {
                 oldBox.maxY + Math.max(push.maxY, 0.0),
                 oldBox.maxZ + Math.max(push.maxZ, 0.0),
                 false);
-        return reached.isIntersected(moving);
+        if (reached.isIntersected(moving)) return true;
+        if (!pistons.reportsAfterBlockEntities()) return false;
+        // PistonMovingBlockEntity.NOCLIP: a shove passes only the blocks that move its way.
+        Direction way = pistons.movementOnLastClientTick(pos);
+        if (way == null) return false;
+        double x = way.getStepX() < 0 ? push.minX : way.getStepX() > 0 ? push.maxX : 0.0;
+        double y = way.getStepY() < 0 ? push.minY : way.getStepY() > 0 ? push.maxY : 0.0;
+        double z = way.getStepZ() < 0 ? push.minZ : way.getStepZ() > 0 ? push.maxZ : 0.0;
+        return !newBox.copy().offset(-x, -y, -z).isIntersected(moving);
     }
 
     private SimpleCollisionBox boxAt(Vec3 location, float height, boolean bedrock) {

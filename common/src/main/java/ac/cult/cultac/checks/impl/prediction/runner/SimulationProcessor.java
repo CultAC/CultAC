@@ -207,6 +207,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean lastMovementWasSetback = false;
     CarriedPush carriedPush = CarriedPush.IDENTITY;
     SimpleCollisionBox pushesWhileLoadingLevel = null;
+    /** What pushed the rider after its last Entity#rideTick, which a dismount keeps until the next travel. */
+    private RiderPushes riderPushes = RiderPushes.NONE;
     // Until the travel after the teleport that turned the velocity; null when the packets show the turn.
     private @Nullable KeptVelocityTurn keptVelocityTurn;
     int ticksWhileLoadingLevel = 0;
@@ -231,6 +233,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean rideTicked;
     // The item use that slowed the xxa and zza of the last LocalPlayer#aiStep; NONE when it ran as a passenger.
     private ClientItemUseState.Snapshot lastInputItemUse = ClientItemUseState.Snapshot.NONE;
+    // LocalPlayer#modifyInput's slow factor for the xxa and zza of a passenger's last aiStep, which may not apply in water.
+    private float lastRideInputSlow = 1.0F;
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
     @Nullable
     private Set<Vec3> startingVelsBeforeRide;
@@ -969,23 +973,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /**
      * Before {@code root} steps along the path whose target its last move reported: of the travels that move may hide,
      * the root made the one this move, {@code report}, follows from. InterpolationHandler#interpolate carries the travel
-     * into the target, which the root reports until the last step and starts its next travel from after it.
+     * into the target, which the root reports until the last step and starts its next travel from after it. A velocity
+     * given to the root since that travel stays: it replaces what the travel left, not the travel.
      */
     public void settleHandOverTravel(PacketEntity root, Vec3 report, float xRot, float yRot) {
         List<HandOverTravel> travels = this.handOverTravels;
         this.handOverTravels = List.of();
         CompensatedVehicleState vehicles = this.player.compensatedEntities.vehicles;
-        if (travels.isEmpty()
-                || !vehicles.reportedHandOverTargetLastTick(root)
-                || !this.handOverVelocities.equals(this.validPlayerStartingVels)) return;
+        if (travels.isEmpty() || !vehicles.reportedHandOverTargetLastTick(root)) return;
+        boolean replaced = !this.handOverVelocities.equals(this.validPlayerStartingVels);
         PredictionCommit committed = this.getCurrentPredictionCommit();
         PredictionResult last = this.lastPrediction;
         HandOverTravel made = null;
         try {
             double best = this.missedBy(root, vehicles.lastHandOverTravel(), report, xRot, yRot);
             for (HandOverTravel travel : travels) {
-                this.applyProfileCommit(travel.commit());
-                this.lastPrediction = travel.result();
+                if (!replaced) this.applyHandOverTravel(travel);
                 double missed = this.missedBy(root, travel.travel(), report, xRot, yRot);
                 if (missed >= best) continue;
                 best = missed;
@@ -996,9 +999,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.lastPrediction = last;
         }
         if (made == null) return;
-        this.applyProfileCommit(made.commit());
-        this.lastPrediction = made.result();
+        if (!replaced) this.applyHandOverTravel(made);
         vehicles.replaceHandOverTravel(root, made.travel());
+    }
+
+    private void applyHandOverTravel(HandOverTravel travel) {
+        this.applyProfileCommit(travel.commit());
+        this.lastPrediction = travel.result();
     }
 
     /** How far {@code report} is from the moves {@code root} can send after {@code travel}. */
@@ -1894,8 +1901,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             return;
         }
         // Player#updatePlayerPose tests the same ClientLevel the player just moved in. A correction can put the
-        // player below a placement whose acknowledgement has not yet removed it from that level.
-        boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
+        // player below a placement whose acknowledgement has not yet removed it from that level. A move that waits for
+        // its correction's answer is judged in neither level, and its pose is the one the next judged move starts with.
+        boolean clientLevel = result.isClientOnlyWorld()
+                || result.isClientLevelEnd()
+                || this.player.getSetbackTeleportUtil().shouldBlockMovement();
         if (clientLevel) this.player.compensatedWorld.setClientOnlyView(true);
         try {
             Vec3 at = new Vec3(this.player.x, this.player.y, this.player.z);
@@ -2149,16 +2159,42 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.swimState.onPoseUpdated(null);
     }
 
+    /** The entities that pushed a rider after its Entity#rideTick, and the x/z range of their pushes. */
+    public record RiderPushes(int pushers, SimpleCollisionBox pushes) {
+        public static final RiderPushes NONE = new RiderPushes(0, new SimpleCollisionBox(0, 0, 0, 0, 0, 0));
+    }
+
+    public void findRidersTickingAfterRide(List<PacketEntity> riders, List<SimpleCollisionBox> boxes) {
+        this.worldStageBuilder.findRidersTickingAfterRide(this.player, riders, boxes);
+    }
+
+    public void recordPushesAfterRide(Vec3 seat, List<PacketEntity> riders, List<SimpleCollisionBox> boxes) {
+        this.riderPushes = this.worldStageBuilder.pushesAfterRide(this.player, seat, riders, boxes);
+    }
+
+    /** The pushes the first travel after a dismount starts with; null while the last travel's pushes are carried. */
+    public @Nullable RiderPushes getRiderPushes() {
+        return this.rideTicksSinceLastPrediction ? this.riderPushes : null;
+    }
+
     /** Records whether this client tick ran the local player's Entity#rideTick. */
     public void recordRideTick() {
         this.rideTicked =
                 !this.player.isBedrockMovement() && this.player.compensatedEntities.playerEntity.getRiding() != null;
+        // LivingEntity#isVisuallySwimming: a crawl, and the FALL_FLYING pose of a glide the server ended, last until this
+        // tick's end.
+        boolean crawls = this.player.pose == Pose.SWIMMING
+                || this.player.pose == Pose.FALL_FLYING && !this.player.isGliding;
+        this.lastRideInputSlow = this.rideTicked && crawls
+                ? (float) this.player.compensatedEntities.getSelf().sneakingSpeed.value()
+                : 1.0F;
         if (!this.rideTicked) {
             this.rideTickStuckSpeeds = 0;
             this.passengerRideTick.clearBoat();
             return;
         }
         this.startingVelsBeforeRide = null;
+        this.player.compensatedEntities.fishingRodPulls.removeIf(pull -> pull.vehicle() == null);
         this.player.riptideSpinCertain = false;
         this.rideTickEyeInWater = WorldStageBuilder.passengerEyeInWater(this.player);
         this.lastWorldEyeInWater = this.rideTickEyeInWater;
@@ -2183,6 +2219,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.pickScale = pickScale;
     }
 
+    public TeleportGroundHold getGroundHold() {
+        return this.groundHold;
+    }
+
     /** Whether the current ride has executed Entity#rideTick, rather than only passenger packet handlers. */
     public boolean hasRideTick() {
         return this.rideTicked;
@@ -2190,7 +2230,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /** A set_entity_motion of the local passenger after its last Entity#rideTick sets the delta a dismount keeps. */
     public void replaceRideTickVelocity(Vec3 velocity) {
-        if (this.rideTicked) this.passengerRideTick.setMotion(velocity);
+        if (!this.rideTicked) return;
+        this.passengerRideTick.setMotion(velocity);
+        this.riderPushes = RiderPushes.NONE;
     }
 
     /** The delta movements the passenger can hold: what its last Entity#rideTick left, else its own from foot. */
@@ -2215,6 +2257,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.seedStartingVelocities(velocities);
     }
 
+    /** Seeds the set_entity_motion of a dismount resync, which replaces what the last Entity#rideTick left. */
+    public void resyncRideTickVelocity(Vec3 velocity) {
+        this.seedStartingVelocity(velocity);
+        this.riderPushes = RiderPushes.NONE;
+    }
+
     /** Carries what the last ride tick can have left once the player leaves its vehicle; with none, the on-foot carry stays. */
     public void endRide() {
         this.startingVelsBeforeRide = null;
@@ -2222,6 +2270,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.recordLeftVehicle();
         this.rideTicked = false;
         this.rideTicksSinceLastPrediction = true;
+        this.carriedPush = CarriedPush.IDENTITY;
         this.dismountStuckSpeeds = this.rideTickStuckSpeeds;
         if (this.profileCarry instanceof JavaPredictionCarry carry) {
             // LivingEntity#rideTick resets the fall distance after every passenger tick.
@@ -4491,6 +4540,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             context.setServerUseTracked(player.itemUseBurst.tracking());
             if (riding != null) context.setRiderInputItemUse(this.lastInputItemUse);
         }
+        if (riding != null) context.setRiderInputSlow(this.lastRideInputSlow);
         context.setSprintModifier(this.sprintModifierAtTravel(player, riding));
         context.setSlowFallingAmplifier(player.compensatedEntities.getSlowFallingAmplifier());
         if (riding instanceof PacketEntityStrider strider)

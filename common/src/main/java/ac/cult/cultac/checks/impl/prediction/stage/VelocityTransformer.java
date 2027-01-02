@@ -321,13 +321,15 @@ public class VelocityTransformer {
     /** Camel#travel clears the horizontal deltaMovement of a grounded camel that refuses to move. */
     private List<PredVector> applyCamelRefusal(CultPlayer player, List<PredVector> input) {
         if (!(simulationContext.getVehicle() instanceof PacketEntityCamel camel)
-                || !player.packetStateData.isVehicleMovementFromClientTick()
-                || !camel.refuseToMove(player.compensatedWorld.clientGameTime())) {
+                || !player.packetStateData.isVehicleMovementFromClientTick()) {
             return input;
         }
+        DesyncStatus refuses = camel.refusesToMove(player.compensatedWorld);
+        if (refuses == DesyncStatus.FALSE) return input;
 
         List<PredVector> refused = new ArrayList<>(input.size() * 2);
         for (PredVector vector : input) {
+            if (refuses == DesyncStatus.UNKNOWN) addDistinctPredVector(refused, vector);
             for (boolean onGround : simulationContext.getLastOnGround().getStates()) {
                 addDistinctPredVector(
                         refused, onGround ? vector.withXYZ(0.0D, vector.y, 0.0D, "camel refuses to move") : vector);
@@ -359,7 +361,9 @@ public class VelocityTransformer {
         }
 
         List<Vec3> inputVectors = exactRideableInputVectors(player, riddenInput);
-        for (float itemUse : new float[] {use.requiredMultiplier(), use.slowestMultiplier()}) {
+        float slow = simulationContext.getRiderInputSlow();
+        for (float itemUse :
+                new float[] {use.requiredMultiplier(), use.slowestMultiplier(), use.legalMultiplier() * slow}) {
             if (itemUse == use.legalMultiplier()) continue;
             riddenInput = getExactControlledRideableInput(player, vehicle, itemUse);
             for (Vec3 vector : exactRideableInputVectors(player, riddenInput)) {
@@ -486,10 +490,11 @@ public class VelocityTransformer {
                 ? packetEntityHorse
                 : null;
         // Camel#getRiddenInput runs before Camel#tickRidden can stand the camel up.
-        if (horse instanceof PacketEntityCamel camel && camel.refuseToMove(player.compensatedWorld.clientGameTime())) {
-            addDistinctInputVector(vectors, Vec3.ZERO);
-            return vectors;
-        }
+        DesyncStatus refuses = horse instanceof PacketEntityCamel camel
+                ? camel.refusesToMove(player.compensatedWorld)
+                : DesyncStatus.FALSE;
+        if (refuses != DesyncStatus.FALSE) addDistinctInputVector(vectors, Vec3.ZERO);
+        if (refuses == DesyncStatus.TRUE) return vectors;
 
         boolean standingHorseCanZeroInput = standingHorseCanZeroInput(horse);
         boolean standingHorseCanUseNormalInput = standingHorseCanUseNormalInput(horse);
@@ -907,6 +912,16 @@ public class VelocityTransformer {
             // TODO: Restrict this for not being in shallow water (above some level submerged)
             if (Riptide.pushed(simulationContext, vectorData)) continue;
             outputs.addAll(applyPossibleJumpStates(player, vectorData));
+        }
+
+        // AbstractHorse#tickRidden takes the jump in every tick it starts on the ground. A move that names the target of
+        // the root's path hides the travel, so its report cannot tell whether the root jumped.
+        if (canHorseJump
+                && outputs.size() > velocities.size()
+                && simulationContext.getLastOnGround().determinePessimistically()
+                && player.compensatedEntities.vehicles.reportsHandOverTarget(
+                        simulationContext.getVehicle(), simulationContext.getEnd())) {
+            outputs.subList(0, velocities.size()).clear();
         }
 
         return outputs;
