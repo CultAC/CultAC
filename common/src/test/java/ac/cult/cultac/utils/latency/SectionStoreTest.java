@@ -217,7 +217,8 @@ class SectionStoreTest {
             try {
                 Object value = field.get(section);
                 out.append(field.getName()).append('=');
-                if (value instanceof int[] ints) out.append(Arrays.toString(ints));
+                if (value instanceof int[] ints)
+                    out.append(Arrays.toString(packed(section) ? Arrays.copyOf(ints, 1 << bits(section)) : ints));
                 else if (value instanceof long[] longs) out.append(Arrays.toString(longs));
                 else out.append(value);
                 out.append(' ');
@@ -396,18 +397,43 @@ class SectionStoreTest {
         }
     }
 
-    /** Every field a reader of the section sees; storage sharing and its flags are left out. */
+    private static boolean packed(PalettedSection section) throws IllegalAccessException {
+        return (boolean) field("packed").get(section);
+    }
+
+    private static int bits(PalettedSection section) throws IllegalAccessException {
+        return (byte) field("bits").get(section);
+    }
+
+    private static Field field(String name) {
+        try {
+            Field field = PalettedSection.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        } catch (NoSuchFieldException failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    /** Every field a reader of the section sees; storage sharing, its flags and the packed form are left out. */
     static String observable(PalettedSection section) {
         var out = new StringBuilder();
         for (Field field : PalettedSection.class.getDeclaredFields()) {
             if (Modifier.isStatic(field.getModifiers())) continue;
             String name = field.getName();
             if (name.equals("sharedStorage") || name.equals("sharedByPool") || name.equals("sharedByStore")) continue;
+            if (name.equals("packed")) continue;
+            if (name.equals("words")) {
+                out.append("words=").append(Arrays.toString(Arrays.copyOf(section.plainWords(), section.wordCount())));
+                out.append(' ');
+                continue;
+            }
             field.setAccessible(true);
             try {
                 Object value = field.get(section);
                 out.append(name).append('=');
-                if (value instanceof int[] ints) out.append(Arrays.toString(ints));
+                if (value instanceof int[] ints)
+                    out.append(Arrays.toString(packed(section) ? Arrays.copyOf(ints, 1 << bits(section)) : ints));
                 else if (value instanceof long[] longs) out.append(Arrays.toString(longs));
                 else out.append(value);
                 out.append(' ');
