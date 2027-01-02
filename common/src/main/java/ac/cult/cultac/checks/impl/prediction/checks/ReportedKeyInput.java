@@ -148,6 +148,10 @@ public final class ReportedKeyInput {
                 if (best == 0.0D) return 0.0D;
             }
         }
+        // From 26.3 a piston shoves the player after the travel the keys drive.
+        if (Math.min(best, ended) > HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY
+                && player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                && JavaMovementEngine.pistonShoveAfterTravel(player, result, lastResult) != null) best = 0.0D;
         scratch.nearest = Math.min(best, ended);
         // An ended use's multiplier is not vanilla, so it may only explain a move, never rank one candidate over another.
         return ended <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY ? Math.min(best, ended) : best;
