@@ -973,23 +973,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /**
      * Before {@code root} steps along the path whose target its last move reported: of the travels that move may hide,
      * the root made the one this move, {@code report}, follows from. InterpolationHandler#interpolate carries the travel
-     * into the target, which the root reports until the last step and starts its next travel from after it.
+     * into the target, which the root reports until the last step and starts its next travel from after it. A velocity
+     * given to the root since that travel stays: it replaces what the travel left, not the travel.
      */
     public void settleHandOverTravel(PacketEntity root, Vec3 report, float xRot, float yRot) {
         List<HandOverTravel> travels = this.handOverTravels;
         this.handOverTravels = List.of();
         CompensatedVehicleState vehicles = this.player.compensatedEntities.vehicles;
-        if (travels.isEmpty()
-                || !vehicles.reportedHandOverTargetLastTick(root)
-                || !this.handOverVelocities.equals(this.validPlayerStartingVels)) return;
+        if (travels.isEmpty() || !vehicles.reportedHandOverTargetLastTick(root)) return;
+        boolean replaced = !this.handOverVelocities.equals(this.validPlayerStartingVels);
         PredictionCommit committed = this.getCurrentPredictionCommit();
         PredictionResult last = this.lastPrediction;
         HandOverTravel made = null;
         try {
             double best = this.missedBy(root, vehicles.lastHandOverTravel(), report, xRot, yRot);
             for (HandOverTravel travel : travels) {
-                this.applyProfileCommit(travel.commit());
-                this.lastPrediction = travel.result();
+                if (!replaced) this.applyHandOverTravel(travel);
                 double missed = this.missedBy(root, travel.travel(), report, xRot, yRot);
                 if (missed >= best) continue;
                 best = missed;
@@ -1000,9 +999,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.lastPrediction = last;
         }
         if (made == null) return;
-        this.applyProfileCommit(made.commit());
-        this.lastPrediction = made.result();
+        if (!replaced) this.applyHandOverTravel(made);
         vehicles.replaceHandOverTravel(root, made.travel());
+    }
+
+    private void applyHandOverTravel(HandOverTravel travel) {
+        this.applyProfileCommit(travel.commit());
+        this.lastPrediction = travel.result();
     }
 
     /** How far {@code report} is from the moves {@code root} can send after {@code travel}. */
