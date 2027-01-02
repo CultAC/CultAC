@@ -20,6 +20,7 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -49,10 +50,12 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 /**
  * A rider saddles the donkey it sits on. AbstractHorse#getControllingPassenger turns to the rider, so the root becomes
@@ -281,6 +284,43 @@ class SaddleControlSwitchTest {
             // AbstractHorse#getRiddenInput: the 0.98F forward input at the donkey's movement_speed of 0.175.
             assertWalksForwardAlongPath(f, 0.98F, 0.175F);
             assertEquals(0, badPackets.violations);
+        }
+    }
+
+    /**
+     * The leaving rider pushes its mount, whose next ridden travel is hidden behind the target of its path. A
+     * set_entity_motion handled after that travel replaces the velocity it left, not the travel itself.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_4"})
+    void aMotionAfterAHiddenTravelKeepsThePushInThatTravel(ClientVersion client) throws Exception {
+        for (boolean twice : new boolean[] {false, true}) {
+            try (var f = ridden(new JavaTickFixture(ProtocolVersion.MODEL, client), "minecraft:donkey", true);
+                    var ignored = JavaTickFixture.observeOnly()) {
+                Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+                saddle(f);
+                f.setPassengers(DONKEY, List.of());
+                f.playerPosition(START.add(0.7, 0, 0.9), Vec3.ZERO, Set.of());
+                move(f, STEP);
+                f.tick(START.add(0.7, 0, 0.9), true);
+                Vec3 push = f.player.compensatedEntities.getEntity(DONKEY).deltaMovement;
+                assertTrue(push.z < -0.04, push.toString());
+                f.setPassengers(DONKEY, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                Vec3 target = START.add(PATH, 0, 0);
+                assertHiddenTick(f, target, true, "pushed");
+                motion(f, Vec3.ZERO);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                Vec3 end = target.add(push.x, 0, push.z);
+                if (!twice) {
+                    assertExactTick(f, end, true, "after the motion");
+                } else {
+                    PredictionResult result = controlledTick(f, end.add(push.x, 0, push.z), true, "pushed twice");
+                    assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+                }
+            }
         }
     }
 
