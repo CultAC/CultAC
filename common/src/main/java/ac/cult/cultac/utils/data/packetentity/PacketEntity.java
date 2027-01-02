@@ -1340,7 +1340,7 @@ public class PacketEntity {
         return newPacketLocation != null && newPacketLocation == spawnInterpolation;
     }
 
-    private boolean hasActiveLocalRootInterpolation() {
+    protected boolean hasActiveLocalRootInterpolation() {
         return hasActiveSteppedInterpolation()
                 || ((boat || linearInterpolationHandler)
                         && newPacketLocation != null
