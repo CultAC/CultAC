@@ -113,41 +113,86 @@ class JavaHoneyPistonCarryTest {
         return new Vec3((left * cos - forward * sin) * speed, 0, (forward * cos + left * sin) * speed);
     }
 
+    /** The carry steps the player, who stands 1/16 lower on the honey, onto the floor behind it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aHoneyBlockCarriesThePlayerUpOntoTheFloorBehindIt(ClientVersion version) throws Exception {
+        for (double walk : new double[] {0.0, 0.98}) {
+            Vec3 at = new Vec3(0.5, FLOOR_Y - 0.0625, 1.9);
+            try (var f = pushed(version, "honey_block", at, new Vec3(0, -FALL, 0))) {
+                boolean after = version.isNewerThanOrEquals(ClientVersion.V_26_3);
+                f.input(new ServerboundPlayerInput(walk > 0, false, false, false, false, false, false));
+                double own = walk * 0.1;
+                if (!after) at = at.add(0, 0, own);
+                if (!after) assertExact(f.tick(at, true));
+                if (!after) own = own * 0.4 * (0.6F * 0.91F) + walk * 0.02;
+                at = at.add(0, 0, 0.5 + own);
+                assertExact(f.tick(at, !after));
+                own = own * (after ? 0.4 * (0.6F * 0.91F) : 0.91F) + walk * 0.02;
+                at = at.add(0, 0.0625, 0.5 + own);
+                assertExact(f.tick(at, !after));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aHoneyBlockCarriesNoPlayerWhoJumpsOffIt(ClientVersion version) throws Exception {
+        for (double carry : new double[] {0.0, 0.5}) {
+            try (var f = pushed(version, "honey_block")) {
+                f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+                var jump = f.tick(new Vec3(0.5, FLOOR_Y + 0.42F, START + carry), false);
+                if (carry == 0.0) assertExact(jump);
+                else assertTrue(jump.getOffset() > 0.3, describe(jump));
+            }
+        }
+    }
+
     /** The honey blocks a sticky piston pulls back carry the player that stands on the trench floor inside them. */
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
     void pulledHoneyBlocksCarryThePlayerInsideThem(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            var world = f.player.compensatedWorld;
-            int obsidian = REGISTRY.block("minecraft:obsidian").defaultState();
-            int honey = REGISTRY.block("minecraft:honey_block").defaultState();
-            for (int x = -1; x <= 1; x++) {
-                for (int z = -1; z <= 5; z++) {
-                    world.updateBlock(new BlockPos(x, FLOOR_Y - 2, z), obsidian);
-                    world.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), x == 0 ? 0 : obsidian);
-                }
-            }
-            Vec3 at = new Vec3(0.3F, FLOOR_Y - 1, 3.7);
-            f.place(at, new Vec3(0, -FALL, 0));
-            assertExact(f.tick(at, true));
-            BlockPos piston = new BlockPos(0, FLOOR_Y - 1, 0);
-            int base = REGISTRY.with(REGISTRY.block("minecraft:sticky_piston").defaultState(), "facing", "south");
-            base = REGISTRY.with(base, "extended", "true");
-            int head = REGISTRY.with(REGISTRY.block("minecraft:piston_head").defaultState(), "facing", "south");
-            world.updateBlock(piston, base);
-            world.updateBlock(new BlockPos(0, FLOOR_Y - 1, 1), REGISTRY.with(head, "type", "sticky"));
-            world.updateBlock(new BlockPos(0, FLOOR_Y - 1, 2), honey);
-            world.updateBlock(new BlockPos(0, FLOOR_Y - 1, 3), honey);
-            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
-            JavaPistonSlimeLaunchTest.blockEvent(f, piston, 1, Direction.SOUTH.get3DDataValue(), base);
+        Vec3 at = new Vec3(0.3F, FLOOR_Y - 1, 3.7);
+        try (var f = pulled(version, at)) {
             boolean after = version.isNewerThanOrEquals(ClientVersion.V_26_3);
             if (!after) assertExact(f.tick(at, true));
             assertExact(f.tick(at.add(0, 0, -0.5), !after));
             assertExact(f.tick(at.add(0, 0, -1.0), !after));
             assertExact(f.tick(at.add(0, 0, -1.0), true));
         }
+    }
+
+    /** A player {@code at} the floor of a trench, in the two honey blocks a sticky piston starts to pull north. */
+    private static JavaTickFixture pulled(ClientVersion version, Vec3 at) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        var world = f.player.compensatedWorld;
+        int obsidian = REGISTRY.block("minecraft:obsidian").defaultState();
+        int honey = REGISTRY.block("minecraft:honey_block").defaultState();
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 5; z++) {
+                world.updateBlock(new BlockPos(x, FLOOR_Y - 2, z), obsidian);
+                world.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), x == 0 ? 0 : obsidian);
+            }
+        }
+        f.place(at, new Vec3(0, -FALL, 0));
+        assertExact(f.tick(at, true));
+        BlockPos piston = new BlockPos(0, FLOOR_Y - 1, 0);
+        int base = REGISTRY.with(REGISTRY.block("minecraft:sticky_piston").defaultState(), "facing", "south");
+        base = REGISTRY.with(base, "extended", "true");
+        int head = REGISTRY.with(REGISTRY.block("minecraft:piston_head").defaultState(), "facing", "south");
+        world.updateBlock(piston, base);
+        world.updateBlock(new BlockPos(0, FLOOR_Y - 1, 1), REGISTRY.with(head, "type", "sticky"));
+        world.updateBlock(new BlockPos(0, FLOOR_Y - 1, 2), honey);
+        world.updateBlock(new BlockPos(0, FLOOR_Y - 1, 3), honey);
+        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+        JavaPistonSlimeLaunchTest.blockEvent(f, piston, 1, Direction.SOUTH.get3DDataValue(), base);
+        return f;
     }
 
     /** A player on a sticky piston's face, beside the block it starts to push from under the player's center. */
@@ -175,7 +220,7 @@ class JavaHoneyPistonCarryTest {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(at, new Vec3(0, -FALL, 0));
         assertExact(f.tick(at, true));
-        f.place(at, velocity);
+        if (velocity.x != 0 || velocity.z != 0) f.place(at, velocity);
         JavaPistonSlimeLaunchTest.blockEvent(f, piston, 0, Direction.SOUTH.get3DDataValue(), base);
         return f;
     }

@@ -610,7 +610,7 @@ public final class CompensatedWorldPistons {
                     && intersectsAny(box, data.retractingSourceFixBoxes)) {
                 return false;
             }
-            shoved |= movesHoneySideways(data) && mayHaveCarried(data, end);
+            shoved |= movesHoneySideways(data) && (mayHaveCarried(data, end) || mayHaveCarriedUp(data, end));
             for (SimpleCollisionBox area : collectCurrentMovingPistonMovementBoxes(data.getMovingPositions())) {
                 boolean reached = box.isIntersected(area);
                 if (reached && direction == Direction.DOWN) return false;
@@ -1012,14 +1012,29 @@ public final class CompensatedWorldPistons {
     private boolean carriesTravelled(PistonData data, SimpleCollisionBox travelled, SimpleCollisionBox reportedEnd) {
         if (!movesHoneySideways(data)) return false;
         if (reportedEnd == null) return carries(data, travelled);
-        return standsOnBlock(travelled) && mayHaveCarried(data, reportedEnd);
+        // A travel that ends higher than it stood left the ground.
+        boolean lands = reportedEnd.minY <= travelled.minY + SimpleCollisionBox.COLLISION_EPSILON;
+        return lands && standsOnBlock(travelled) && mayHaveCarried(data, reportedEnd)
+                || mayHaveCarriedUp(data, reportedEnd);
     }
 
     private boolean mayHaveCarried(PistonData data, SimpleCollisionBox reportedEnd) {
+        return carries(data, beforeCarry(data, reportedEnd)) || carries(data, reportedEnd);
+    }
+
+    private static SimpleCollisionBox beforeCarry(PistonData data, SimpleCollisionBox reportedEnd) {
         Direction direction = data.getMovementDirection();
         double step = -PISTON_PROGRESS_PER_CLIENT_TICK;
-        return carries(data, reportedEnd.copy().offset(direction.getStepX() * step, 0.0D, direction.getStepZ() * step))
-                || carries(data, reportedEnd);
+        return reportedEnd.copy().offset(direction.getStepX() * step, 0.0D, direction.getStepZ() * step);
+    }
+
+    /** Whether a full carry of a travel that ended on the honey may end at {@code reportedEnd}, there or a step up. */
+    private boolean mayHaveCarriedUp(PistonData data, SimpleCollisionBox reportedEnd) {
+        if (!standsOnBlock(reportedEnd)) return false;
+        SimpleCollisionBox before = beforeCarry(data, reportedEnd);
+        double step = player.getMaxUpStep();
+        double fall = Collisions.collide(player, before, 0.0D, -step, 0.0D, false).y;
+        return fall > -step && carries(data, before.offset(0.0D, fall, 0.0D));
     }
 
     private boolean standsOnBlock(SimpleCollisionBox box) {
