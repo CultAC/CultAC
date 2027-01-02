@@ -188,6 +188,11 @@ public final class ServerItemUseView {
         // An end the server sends charges a flag-started use from here, the confirming flag's send.
         long flagStart = Long.MIN_VALUE;
         boolean clientStarted;
+        // The client uses the stack of its acknowledged press until it processes an earlier clear, ahead of the
+        // confirming flag: its slowed ticks before that flag's proof, counted from the flag's send, pay for a use
+        // charged from there.
+        boolean usingAhead;
+        int paidAhead;
         // The client was slowed in the tick before the flag, in a use the server acknowledged ahead of that flag.
         boolean slowedAheadOfFlag;
         // The first tick end after that flag. The tick before the flag pays for the time between the two.
@@ -277,7 +282,10 @@ public final class ServerItemUseView {
 
         /** The server ends the use: a flag-started use is charged from the flag's send. */
         void serverEnds(long at) {
-            if (flagStart != Long.MIN_VALUE) start = Math.min(start, flagStart);
+            if (flagStart != Long.MIN_VALUE && flagStart < start) {
+                start = flagStart;
+                ticks += paidAhead;
+            }
             serverEnd = at;
         }
 
@@ -297,6 +305,7 @@ public final class ServerItemUseView {
          * started; the hand it starts with no longer holds the used item.
          */
         void clientStarts(long at) {
+            if (unstarted && usingAhead) paidAhead = ticks - unslowed;
             resume(at);
             if (unstarted && stoppedLocally()) {
                 stopTime = Long.MIN_VALUE;
@@ -685,7 +694,6 @@ public final class ServerItemUseView {
             for (Candidate candidate : candidates)
                 if (candidate.sequence <= sequence
                         && candidate.clientCanStart
-                        && !candidate.clearAfterPress
                         && candidate.endedAt == Long.MIN_VALUE
                         && candidate.pausedAt == Long.MIN_VALUE) localUse = candidate;
         int before = candidates.size();
@@ -745,7 +753,9 @@ public final class ServerItemUseView {
             return;
         }
         // LocalPlayer#onSyncedDataUpdated does not restart a use the client is still running.
-        boolean clientUsing = candidate == null && localUse != null && localUse.offhand == offhand;
+        boolean usingPress = candidate == null && localUse != null && localUse.offhand == offhand;
+        boolean behindClear = usingPress && localUse.clearAfterPress;
+        boolean clientUsing = usingPress && !behindClear;
         clientStarted |= clientUsing;
         boolean tickedAhead = clientUsing && localUse.firstTick < tick;
         localUse = null;
@@ -772,6 +782,7 @@ public final class ServerItemUseView {
         session.slowedAheadOfFlag = ahead != null && ahead.offset(session.multiplier()) <= threshold;
         // LocalPlayer#onSyncedDataUpdated starts the client's use when it processes this flag.
         if (!clientStarted && proof != NO_PROOF) session.pauseUntilStarted();
+        session.usingAhead = behindClear;
         var started = session;
         if (candidate == null) {
             trace(() -> "flags use " + hand(offhand) + " without a use packet (plugin start): "
@@ -1100,7 +1111,7 @@ public final class ServerItemUseView {
                 trace(() -> "proof " + transaction + " acknowledged: the client starts a use the server already ended");
                 open.pausedAt = Long.MIN_VALUE;
                 open.rebase(open.flagStart);
-                open.ticks = 0;
+                open.ticks = open.usingAhead ? open.ticks - open.unslowed : 0;
                 open.unslowed = 0;
             }
             if (open.proof == transaction || open.proof == NO_PROOF) {
@@ -1163,9 +1174,11 @@ public final class ServerItemUseView {
         long waited = waited(previous, now);
         waits[Math.floorMod(tick, ARRIVALS)] = waited;
         for (Session open : ended) {
-            if (open.paused()) continue;
-            open.arrival(previous, gap, now);
-            open.due = open.dueAfter(waited, now);
+            if (open.paused() && !open.usingAhead) continue;
+            if (!open.paused()) {
+                open.arrival(previous, gap, now);
+                open.due = open.dueAfter(waited, now);
+            }
             count(open, evidence);
         }
         if (session == null) return;

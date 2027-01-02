@@ -396,6 +396,32 @@ class ServerItemUseViewTest {
         assertEquals((390.0 - 330.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
     }
 
+    /**
+     * A meal pressed behind a clear the client has not processed, acknowledged ahead of its flag on a round trip longer
+     * than the meal. The client's answers to the clear, the flag and the meal's end arrive together after the end.
+     */
+    private static ServerItemUseView.Outcome mealBehindAClear(ServerItemUseView.Evidence evidence) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 32, "minecraft:bread");
+        h.view.serverFlags(false, false, 3, h.now);
+        h.view.use(false, 42, h.now, List.of(ItemUtil.modelItems().stack("minecraft:bread", 1)));
+        h.ticks(1, evidence, false);
+        h.view.serverAck(42);
+        h.view.serverFlags(true, false, 4, h.now);
+        h.ticks(32, evidence, false);
+        h.view.serverComplete(5, h.now);
+        h.view.serverFlags(false, false, 6, h.now);
+        h.ticks(1, UNSLOWED, false);
+        for (int proof = 3; proof <= 6; proof++) h.view.acknowledge(proof, h.now);
+        return h.last();
+    }
+
+    @Test
+    void theSlowedTicksOfAPressBehindAnEarlierClearPayForItsUse() {
+        assertEquals(0, mealBehindAClear(SLOWED).debt(), 1e-6);
+        assertEquals(31, mealBehindAClear(UNSLOWED).debt(), 1e-6);
+    }
+
     /** Ten meals the client can't start itself: it presses both hands, and the server's flag starts it. */
     private static double mealsTheClientRefuses(boolean pressesOffhand, ServerItemUseView.Evidence afterTheFlag) {
         return mealsPressed(pressesOffhand, true, afterTheFlag);
