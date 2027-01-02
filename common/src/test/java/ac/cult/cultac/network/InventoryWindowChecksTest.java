@@ -359,6 +359,56 @@ class InventoryWindowChecksTest {
 
     /** AbstractContainerMenu#doClick throws the result again for as long as the client refills its slot. */
     @ParameterizedTest
+    @CsvSource({"merchant,2", "loom,3"})
+    void throwingARefilledResultSwingsForEveryStack(String type, int result) throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:" + type);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            var paid = Map.of(0, SimItemStack.EMPTY);
+            for (int swings : new int[] {1, 2, 7, 12}) {
+                for (int i = 0; i < swings; i++) check.onDecodedPacketReceive(swing(f));
+                check.onDecodedPacketReceive(clickEvent(f, throwClick(21, result, 1, paid)));
+            }
+            verify(check, never()).flag();
+
+            for (int i = 0; i < 7; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, throwClick(21, result, 0, paid)));
+            verify(check, times(7)).flag();
+            for (int i = 0; i < 2; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, throwClick(21, 0, 1, paid)));
+            verify(check, times(9)).flag();
+            for (int i = 0; i < 7; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY,
+                    ServerboundPackets.SWING, new ServerboundSwing(Hand.OFF_HAND, SwingKind.PUNCH)));
+            verify(check, times(16)).flag();
+            check.onDecodedPacketReceive(clickEvent(f, throwClick(21, 0, 0, paid)));
+            for (int i = 0; i < 7; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, throwClick(21, result, 1, Map.of())));
+            verify(check, times(23)).flag();
+            for (int i = 0; i < 100; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, throwClick(21, result, 1, paid)));
+            verify(check, times(123)).flag();
+        }
+    }
+
+    @Test
+    void throwingACraftedResultSwingsOnce() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            for (int i = 0; i < 2; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, throwClick(21, 0, 1, Map.of())));
+            verify(check).flag();
+        }
+    }
+
+    private static InventoryClick throwClick(int window, int slot, int button, Map<Integer, SimItemStack> changed) {
+        return new InventoryClick(window, 0, slot, button, WindowClickType.THROW, changed, SimItemStack.EMPTY);
+    }
+
+    @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
     void hotbarCraftFillsLastSpaceBeforeBottleReturn(ClientVersion version) throws Exception {
         try (var f = client(version)) {
