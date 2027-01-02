@@ -264,16 +264,19 @@ public class MovementModifiers {
      */
     private static void addRodPulls(CultPlayer player, List<PredVector> start, SimulationContext state) {
         List<FishingRodPull> pulls = player.compensatedEntities.fishingRodPulls;
-        if (pulls.isEmpty() || player.isBedrockMovement() || state.getVehicle() != null) return;
+        if (pulls.isEmpty() || player.isBedrockMovement()) return;
         SimpleCollisionBox hooked = state.getFromActualPose();
         Vec3 pulled = Vec3.ZERO;
         double heightReach = 0.0D;
         for (FishingRodPull pull : pulls) {
+            // Entity#rideTick zeroes the delta movement of a rider.
+            if (pull.vehicle() != state.getVehicle()) continue;
             Vec3 delta = pull.delta(hooked);
             if (delta == null) return;
             pulled = pulled.add(delta);
             heightReach += pull.heightReach();
         }
+        if (pulled.equals(Vec3.ZERO)) return;
         for (int i = 0, size = start.size(); i < size; i++) start.add(start.get(i).withRodPull(pulled, heightReach));
     }
 
