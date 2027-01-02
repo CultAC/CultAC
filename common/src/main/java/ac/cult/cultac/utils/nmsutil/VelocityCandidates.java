@@ -242,7 +242,7 @@ public final class VelocityCandidates {
             SneakEdgeBackoff.Carry edge =
                     !hasUnknownStuckSpeed(lastPrediction) && !consumedRequiredStuckSpeedThisMove(result)
                             ? SneakEdgeBackoff.addDeltaMovements(
-                                    result, moved, validPlayerStartingVels, exactStart, dryCurrent)
+                                    result, lastPrediction, moved, validPlayerStartingVels, exactStart, dryCurrent)
                             : SneakEdgeBackoff.Carry.UNKNOWN;
             if (commit) {
                 recordSneakEdge(result, lastPrediction, edge, exactStart);

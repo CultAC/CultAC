@@ -270,6 +270,13 @@ public class PistonShulkerPush implements UncertaintyHandler {
         float bestSlowdown = 1.0F;
         for (int i = 0, size = inputs.size(); i < size; i++) {
             Vec3 input = inputs.get(i);
+            if (atTravelEnd) {
+                var shove = JavaMovementEngine.pistonShoveAfterTravel(player, context, start.add(input));
+                if (shove != null && shove.movement().y > 0.0D) {
+                    Vec3 shifted = start.add(shove.movement());
+                    return new Shove(shifted, new SimpleCollisionBox(shifted, shifted));
+                }
+            }
             if (input.x == 0.0D && input.z == 0.0D) {
                 // With no moveRelative input, the incoming velocity alone can carry the player farther into
                 // the sweep. Use only the shove computed after that travel, including both moves' collisions.

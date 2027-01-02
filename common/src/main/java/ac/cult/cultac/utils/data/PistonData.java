@@ -25,6 +25,9 @@ public class PistonData implements TransactionOrder {
     /** Where the last completed client block-entity tick launched entities. */
     public List<SimpleCollisionBox> slimeBoxes = List.of();
 
+    /** Whether a honey block carried the player on it in the last completed client block-entity tick. */
+    public boolean carriedPlayer;
+
     @Getter
     public final List<BlockPos> movingPositions;
 

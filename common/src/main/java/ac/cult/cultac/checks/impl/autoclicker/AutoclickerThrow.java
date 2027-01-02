@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.autoclicker;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.RejectedTickListener;
@@ -27,6 +28,7 @@ import ac.grim.grimac.api.config.ConfigManager;
 import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 
+@CloudVerboseOnly
 @CheckData(
         name = "AutoClickerThrow",
         configName = "AutoclickerThrow",
@@ -104,6 +106,19 @@ public class AutoclickerThrow extends Check implements ClientTickEndListener, Re
         waitingSize = 0;
         counted = new int[throwsToFlag];
         countedSize = 0;
+    }
+
+    // The handlers missed the packets that place a pending throw in a tick or outside one
+    @Override
+    protected void onResume() {
+        pending = false;
+        pendingFrameInput = false;
+        rotationKnown = false;
+        waitingSize = 0;
+        countedSize = 0;
+        lastThrowTick = NONE;
+        lastFrameInputTick = NONE;
+        vehicleTick = NONE;
     }
 
     // Minecraft#tick sends every use_item from handleKeybinds, before the tick's movement and its

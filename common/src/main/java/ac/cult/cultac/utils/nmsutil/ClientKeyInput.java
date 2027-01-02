@@ -49,6 +49,27 @@ public final class ClientKeyInput {
     }
 
     /**
+     * {@link #travelInput} with the {@code movingSlowlyFactor} of the poses that fit: where neither standing nor
+     * crouching fits, LocalPlayer#aiStep crouches nobody and the factor is the crawl's or 1. In water the SWIMMING
+     * pose is no crawl.
+     */
+    public static Vec3 posedTravelInput(
+            CultPlayer player,
+            SimulationContext context,
+            KnownInput keys,
+            float itemUseMultiplier,
+            float movingSlowlyFactor,
+            float speed) {
+        Vec3 input = travelInput(player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
+        if (input != null || context.getWorldData().getInWater().determineOptimistically()) return input;
+        Vec3 start = context.getStart();
+        if (player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, start.x, start.y, start.z)) return null;
+        Vec3 modified = VelocityTransformer.getExactControllerModifiedInputStatic(
+                new Vec3(keys.strafeImpulse(), 0.0D, keys.forwardImpulse()), itemUseMultiplier, movingSlowlyFactor);
+        return inputVector(context, modified, speed);
+    }
+
+    /**
      * {@link #travelInput} for a player out of water, neither flying, swimming nor riding. In the SWIMMING pose
      * Player#updatePlayerPose gives a player that fits neither standing nor crouching, Entity#isVisuallyCrawling makes
      * LocalPlayer#isMovingSlowly true whatever the keys, so LocalPlayer#modifyInput scales the input by sneaking_speed.

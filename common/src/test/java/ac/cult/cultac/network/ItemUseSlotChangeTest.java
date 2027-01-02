@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsA;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
@@ -15,7 +16,10 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHeldSlot;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -119,6 +123,70 @@ class ItemUseSlotChangeTest {
                 assertUntouched(f, "tick " + i);
             }
         }
+    }
+
+    /**
+     * The server selects slot 1, and MouseHandler#onScroll goes back to slot 0, the last one sent, before the client's
+     * next tick: MultiPlayerGameMode#ensureHasSentCarriedItem has nothing to send, and the client eats.
+     */
+    @Test
+    void aScrollBackFromTheServersSlotEatsTheOwnSlotsItem() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            f.releaseUsingItem();
+            ItemUseInventory.metadata(f.player, (byte) 0);
+            for (int i = 0; i < 3; i++) tick(f, WALK);
+            serverSlot(f);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            for (int i = 0; i < IN_FLIGHT; i++) {
+                tick(f, SLOWED);
+                assertUntouched(f, "tick " + i);
+            }
+            assertEquals(0, f.player.packetStateData.lastSlotSelected);
+        }
+    }
+
+    @Test
+    void theServersSlotTheClientSendsBackStaysSelected() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            serverSlot(f);
+            // ClientPacketListener#handleMovePlayer stops a dig before the tick that sends the slot.
+            f.dig(PlayerAction.ABORT_DESTROY_BLOCK, new BlockPos(0, 0, 0), Direction.DOWN);
+            assertEquals(1, f.player.packetStateData.lastSlotSelected);
+            sendSlot(f, 1);
+            tick(f, WALK);
+            assertEquals(1, f.player.packetStateData.lastSlotSelected);
+        }
+    }
+
+    /** MultiPlayerGameMode#releaseUsingItem sends a changed slot first, so a release without one holds the old slot. */
+    @Test
+    void aReleaseWithoutASlotHoldsTheSlotScrolledBackTo() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            serverSlot(f);
+            f.dig(PlayerAction.RELEASE_USE_ITEM, new BlockPos(0, 0, 0), Direction.DOWN);
+            assertEquals(0, f.player.packetStateData.lastSlotSelected);
+        }
+    }
+
+    private static void serverSlot(JavaTickFixture f) {
+        sendSlot(f, 0);
+        f.player.packetStateData.carriedItemClaimedThisClientTick = false;
+        var held = new ClientboundSetHeldSlot(1);
+        var event = ItemUseTestSupport.sendEvent(f.player, ClientboundPackets.SET_HELD_SLOT, held);
+        f.player.actionManager.onSetHeldSlot(event, f.player, held);
+        f.player.getInventory().onSetHeldSlot(event, f.player, held);
+        event.getTasksAfterSend().forEach(Runnable::run);
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
+        assertEquals(1, f.player.packetStateData.lastSlotSelected);
+    }
+
+    private static void sendSlot(JavaTickFixture f, int slot) {
+        var packet = new ServerboundSetCarriedItem(slot);
+        var event = f.event(ServerboundPackets.SET_CARRIED_ITEM, packet);
+        f.player.checkManager.getListener(BadPacketsA.class).onSetCarriedItem(event, f.player, packet);
+        f.player.getInventory().onSetCarriedItem(event, f.player, packet);
+        f.selectHotbarSlot(slot);
     }
 
     private static void assertUntouched(JavaTickFixture f, String tick) {

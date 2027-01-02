@@ -44,6 +44,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
@@ -52,6 +53,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -182,6 +184,47 @@ class RiderPickSeatTest {
             assertFalse(visibility.blockFaceHidden(block, Direction.NORTH));
             f.rideTick();
             assertTrue(visibility.blockFaceHidden(block, Direction.NORTH));
+        }
+    }
+
+    /** A happy ghast turns 8 % of the way to its rider each tick on the client of its other riders too. */
+    @ParameterizedTest
+    @CsvSource({"true, false, 7.2", "false, false, 0", "true, true, 0"})
+    void aHappyGhastTurnsTowardsTheOtherPlayerThatRidesIt(boolean harness, boolean still, float yaw) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(STANDING, Vec3.ZERO);
+            f.addEntity(VEHICLE, "minecraft:happy_ghast", STANDING);
+            f.addRemotePlayer(TARGET, STANDING.add(0, 4, 0), GameMode.SURVIVAL);
+            f.setPassengers(VEHICLE, List.of(TARGET, f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var ghast = (PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(VEHICLE);
+            ghast.hasBodyArmor = harness;
+            ghast.staysStill = still;
+            f.player.compensatedEntities.getEntity(TARGET).clientPhysicalYaw = 90;
+            float before = ghast.interpYaw;
+            f.rideTick();
+            assertEquals(yaw, ghast.interpYaw - before, 1.0E-4);
+        }
+    }
+
+    /** InterpolationHandler#interpolate adds each turn of the rider to its target, which the last step reaches. */
+    @Test
+    void aHappyGhastKeepsItsRidersTurnsThroughAnInterpolation() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(STANDING, Vec3.ZERO);
+            f.addEntity(VEHICLE, "minecraft:happy_ghast", STANDING);
+            f.addRemotePlayer(TARGET, STANDING.add(0, 4, 0), GameMode.SURVIVAL);
+            f.setPassengers(VEHICLE, List.of(TARGET, f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var ghast = (PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(VEHICLE);
+            ghast.hasBodyArmor = true;
+            f.player.compensatedEntities.getEntity(TARGET).clientPhysicalYaw = 90;
+            ghast.packetYaw = ghast.interpYaw = 0;
+            ghast.steps = 2;
+            f.rideTick();
+            assertEquals(7.2F, ghast.interpYaw, 1.0E-4);
+            f.rideTick();
+            assertEquals(7.2F + 82.8F * 0.08F, ghast.interpYaw, 1.0E-4);
         }
     }
 

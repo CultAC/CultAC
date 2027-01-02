@@ -12,6 +12,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +53,11 @@ public class PredictionResult {
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     boolean javaClimbBoost;
+
+    /** The move is the one of a glider that swam, whose velocity takes the drag of the liquid. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean gliderSwam;
 
     /**
      * Velocities whose water hop ran before the column callbacks. Empty when every probe was blocked,
@@ -147,6 +153,11 @@ public class PredictionResult {
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     DesyncStatus sneakEdgeInWater;
+
+    /** What a sneaking edge hides from a client that may be in water or out of it, for either; null otherwise. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    SneakEdgeBackoff.OpenWaterCarries sneakEdgeOpenWater;
 
     List<Flag> flags = List.of();
     double flagSeverity = 0; // Cache for performance and to allow exempting

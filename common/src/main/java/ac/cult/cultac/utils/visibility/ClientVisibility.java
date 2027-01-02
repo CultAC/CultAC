@@ -10,6 +10,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -32,6 +33,8 @@ import org.jetbrains.annotations.Nullable;
 /** Selection geometry shared by block use, digging, entity attacks and entity interactions. */
 public final class ClientVisibility {
     private static final double CLIP_EPSILON = 1.0E-7;
+    // ServerboundUseItemOnPacket writes the hit relative to its block as floats.
+    private static final double CURSOR_ROUNDING = CLIP_EPSILON + Math.ulp(1.0F);
     private final CultPlayer player;
 
     private record Selection(String heldItem, ItemComponents.AttackRange attackRange) {}
@@ -222,7 +225,7 @@ public final class ClientVisibility {
 
     boolean placeHidden(ServerboundUseItemOn packet, double positionError) {
         return hiddenForEverySelection(() -> blockFaceHiddenForSelection(
-                        packet.blockPosition(), packet.blockFace(), positionError)
+                        packet.blockPosition(), packet.blockFace(), packet.cursor(), positionError)
                 && !picksBorder(packet));
     }
 
@@ -236,7 +239,28 @@ public final class ClientVisibility {
     }
 
     public boolean blockFaceHidden(BlockPos position, Direction face, double positionError) {
-        return hiddenForEverySelection(() -> blockFaceHiddenForSelection(position, face, positionError));
+        return hiddenForEverySelection(() -> blockFaceHiddenForSelection(position, face, null, positionError));
+    }
+
+    /**
+     * Whether an eye sees the strip AABB#clip accepts past an edge of the hidden {@code face}: only a look right at that
+     * edge selects the face. An eye height the player is not known to have does not count.
+     */
+    boolean edgeVisible(BlockPos position, Direction face, double positionError) {
+        return !hiddenForEverySelection(() -> {
+            List<SimpleCollisionBox> targets = selectionBoxes(position);
+            double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
+            for (Vec3 eye : eyes(
+                    positionError, targets, position, range, player.cameraEntity.getPossibilities(), true)) {
+                for (SimpleCollisionBox target : targets) {
+                    if (!withinRange(eye, target, range) || !frontFacing(face, eye, target, CLIP_EPSILON)) continue;
+                    List<SimpleCollisionBox> blockers = blockers(eye, target.copy(), position, range);
+                    for (SimpleCollisionBox rim : rims(faceEnvelope(target, face)))
+                        if (OcclusionGeometry.hasVisiblePoint(eye, rim, null, blockers, null, range)) return false;
+                }
+            }
+            return true;
+        });
     }
 
     private static List<SimpleCollisionBox> interactionBoxes(CultPlayer player, int state, BlockPos position) {
@@ -267,7 +291,9 @@ public final class ClientVisibility {
         return false;
     }
 
-    private boolean blockFaceHiddenForSelection(BlockPos position, Direction face, double positionError) {
+    /** {@code cursor} is where a use-on hit the block, or null for a dig, which does not say. */
+    private boolean blockFaceHiddenForSelection(
+            BlockPos position, Direction face, @Nullable Vec3d cursor, double positionError) {
         List<SimpleCollisionBox> targets = selectionBoxes(position);
         int state = player.compensatedWorld.getBlockStateIdAt(position);
         List<SimpleCollisionBox> interactions = interactionBoxes(player, state, position);
@@ -304,9 +330,13 @@ public final class ClientVisibility {
                         SimpleCollisionBox interior = other.copy();
                         if (!interior.isEmpty() && !contains(interior, eye, 0)) blockers.add(interior);
                     }
-                if (frontFacing(face, eye, target, error)
-                        && OcclusionGeometry.hasVisiblePoint(
-                                eye, faceEnvelope(target, face), null, blockers, null, range)) return false;
+                if (frontFacing(face, eye, target, error)) {
+                    SimpleCollisionBox front = faceEnvelope(target, face);
+                    if (OcclusionGeometry.hasVisiblePoint(eye, front, null, blockers, null, range)) return false;
+                    if (cursor != null)
+                        for (SimpleCollisionBox rim : clickedRims(front, position, cursor))
+                            if (OcclusionGeometry.hasVisiblePoint(eye, rim, null, blockers, null, range)) return false;
+                }
                 // BlockGetter.clipWithInteractionOverride retains the outline hit
                 // location but can report the earlier interaction shape's face.
                 if (!overrides.isEmpty()
@@ -315,6 +345,49 @@ public final class ClientVisibility {
             }
         }
         return true;
+    }
+
+    /**
+     * The strips AABB#clip accepts past the edges of {@code front} that the click lies on, two at a corner and none for
+     * a click inside the face: a ray within 1.0E-7 of the edge meets the face without entering the block that covers it.
+     */
+    private static List<SimpleCollisionBox> clickedRims(SimpleCollisionBox front, BlockPos position, Vec3d cursor) {
+        Vec3 hit = new Vec3(position.x() + cursor.x(), position.y() + cursor.y(), position.z() + cursor.z());
+        List<SimpleCollisionBox> rims = rims(front);
+        rims.removeIf(rim -> !rim.copy().expand(CURSOR_ROUNDING).contains(hit));
+        return rims;
+    }
+
+    /** The strips of 1.0E-7 along the four edges of {@code front}, a box without depth. */
+    static List<SimpleCollisionBox> rims(SimpleCollisionBox front) {
+        List<SimpleCollisionBox> rims = new ArrayList<>(4);
+        for (int axis = 0; axis < 3; axis++) {
+            double min = axis == 0 ? front.minX : axis == 1 ? front.minY : front.minZ;
+            double max = axis == 0 ? front.maxX : axis == 1 ? front.maxY : front.maxZ;
+            if (min == max) continue;
+            rims.add(strip(front, axis, min - CLIP_EPSILON, min));
+            rims.add(strip(front, axis, max, max + CLIP_EPSILON));
+        }
+        return rims;
+    }
+
+    private static SimpleCollisionBox strip(SimpleCollisionBox front, int axis, double from, double to) {
+        SimpleCollisionBox strip = front.copy();
+        switch (axis) {
+            case 0 -> {
+                strip.minX = from;
+                strip.maxX = to;
+            }
+            case 1 -> {
+                strip.minY = from;
+                strip.maxY = to;
+            }
+            default -> {
+                strip.minZ = from;
+                strip.maxZ = to;
+            }
+        }
+        return strip;
     }
 
     /**
@@ -350,7 +423,7 @@ public final class ClientVisibility {
         return new SimpleCollisionBox(x - extentX, y - extentY, z - extentZ, x + extentX, y + extentY, z + extentZ);
     }
 
-    private static SimpleCollisionBox faceEnvelope(SimpleCollisionBox target, Direction face) {
+    static SimpleCollisionBox faceEnvelope(SimpleCollisionBox target, Direction face) {
         SimpleCollisionBox envelope = target.copy();
         double coordinate = switch (face) {
             case WEST -> target.minX;
@@ -465,7 +538,7 @@ public final class ClientVisibility {
             // Minecraft#startUseItem checks Player#isWithinEntityInteractionRange:
             // the uninflated entity box, measured from the player's own eye even
             // with another camera. Weapon reach cannot extend this range.
-            for (Vec3 eye : eyes(positionError, List.of(target), null, range, List.of(self))) {
+            for (Vec3 eye : eyes(positionError, List.of(target), null, range, List.of(self), false)) {
                 if (!withinRange(eye, target, range)) continue;
                 // LocalPlayer#raycastHitResult supplies the same item-dependent
                 // selection for attacks and uses, including native pick margins.
@@ -564,7 +637,7 @@ public final class ClientVisibility {
 
     private Iterable<Vec3> eyes(
             double positionError, List<SimpleCollisionBox> targets, BlockPos excluded, double range) {
-        return eyes(positionError, targets, excluded, range, player.cameraEntity.getPossibilities());
+        return eyes(positionError, targets, excluded, range, player.cameraEntity.getPossibilities(), false);
     }
 
     private Iterable<Vec3> eyes(
@@ -572,7 +645,8 @@ public final class ClientVisibility {
             List<SimpleCollisionBox> targets,
             BlockPos excluded,
             double range,
-            Iterable<? extends PacketEntity> cameras) {
+            Iterable<? extends PacketEntity> cameras,
+            boolean trackedPoses) {
         List<Vec3> eyes = new ArrayList<>();
         List<Vec3> trackedEyes = new ArrayList<>();
         var self = player.compensatedEntities.getSelf();
@@ -587,6 +661,7 @@ public final class ClientVisibility {
                 }
             }
         }
+        List<Vec3> origins = trackedPoses ? trackedEyes : eyes;
         // Ordinary visible picks need no local shape queries or buffered origins.
         return () -> {
             double radius = EyePositionTolerance.BUFFER + positionError;
@@ -594,8 +669,8 @@ public final class ClientVisibility {
             Predicate<Vec3> valid = eye -> trackedEyes.contains(eye)
                     || EyePositionTolerance.outside(eye, shapes.computeIfAbsent(eye, e -> nearbyEyeShapes(e, radius)));
             return Stream.concat(
-                            eyes.stream().filter(valid),
-                            eyes.stream().filter(valid).flatMap(eye -> {
+                            origins.stream().filter(valid),
+                            origins.stream().filter(valid).flatMap(eye -> {
                                 if (hiddenAcrossBuffer(eye, radius, targets, excluded, range)) return Stream.empty();
                                 var bounds = EyePositionTolerance.bounds(
                                         eye,
