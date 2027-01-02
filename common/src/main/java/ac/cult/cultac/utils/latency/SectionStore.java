@@ -106,12 +106,11 @@ public final class SectionStore {
                 input, size, 1, maximumLocalBits, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize);
     }
 
-    static long sectionFingerprint(int size, int bits, int[] palette, int paletteSize, long[] words) {
+    static long sectionFingerprint(int size, int bits, int[] palette, int paletteSize, long[] words, int length) {
         long header = bits | (long) paletteSize << 16;
         if (size != 4096) header |= 1L << 9;
         long hash = mix(header);
         for (int i = 0; i < paletteSize; i++) hash = mix(hash ^ (palette[i] & 0xFFFFFFFFL));
-        int length = words.length;
         int samples = Math.min(FINGERPRINT_WORDS, length);
         if (samples == 1) {
             hash = mix(hash ^ words[0]);
@@ -220,6 +219,7 @@ public final class SectionStore {
      */
     static void offer(long fingerprint, PalettedSection read) {
         if (fingerprint == NOT_STORED) return;
+        read.pack();
         var twin = read.storeTwin();
         if (twin == null) return;
         int set = set(fingerprint);
