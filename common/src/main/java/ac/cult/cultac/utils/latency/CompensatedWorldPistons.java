@@ -529,6 +529,12 @@ public final class CompensatedWorldPistons {
                 : tickPlayerInPistonPushingArea(playerBox.copy()).getPistonPush();
     }
 
+    /** Whether the pass of {@link #pushOnLastClientTick} moved the block now at {@code pos}. */
+    public boolean movedOnLastClientTick(BlockPos pos) {
+        for (PistonData data : activePistons) if (data.getMovingPositions().contains(pos)) return true;
+        return false;
+    }
+
     /**
      * Whether the travel judged next is the one of the client tick whose pass has run already, as at a tick end without
      * a movement packet: it started from the pass before.

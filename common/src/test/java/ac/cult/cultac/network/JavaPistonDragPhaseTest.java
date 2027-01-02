@@ -100,6 +100,42 @@ class JavaPistonDragPhaseTest {
         }
     }
 
+    /** A pulse of one tick: the server puts the honey block down where its first pass shoved the player to. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_2"})
+    void theShoveOfABlockPutDownBeforeTheTravelIsNoPhase(ClientVersion version) throws Exception {
+        Vec3 behind = new Vec3(0.5, FLOOR_Y, -0.24);
+        Vec3 shoved = behind.add(0, 0, 0.51 + 0.0117);
+        assertEquals(0, putDown(version, 0, behind, shoved), "the shove and the travel");
+        assertEquals(1, putDown(version, 2, behind, shoved), "ticks after the shove");
+        Vec3 beside = new Vec3(1.32, FLOOR_Y, 0.5);
+        assertEquals(1, putDown(version, 0, beside, beside.add(-0.2, 0, 0)), "from its side");
+    }
+
+    private static int putDown(ClientVersion version, int ticksAfter, Vec3 from, Vec3 to) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            int honey = REGISTRY.block("minecraft:honey_block").defaultState();
+            BlockPos first = PISTON.relative(Direction.SOUTH);
+            f.player.compensatedWorld.updateBlock(PISTON, STICKY_PISTON);
+            f.player.compensatedWorld.updateBlock(first, honey);
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            Vec3 away = new Vec3(0.5, FLOOR_Y, 6.5);
+            f.place(away, Vec3.ZERO);
+            f.tick(away, true);
+            JavaPistonSlimeLaunchTest.blockEvent(f, PISTON, 0, SOUTH, STICKY_PISTON);
+            f.tick(away, true);
+            f.player.compensatedWorld.updateBlock(first.relative(Direction.SOUTH), honey);
+            for (int tick = 0; tick < ticksAfter; tick++) f.tick(away, true);
+            f.place(from, Vec3.ZERO);
+            var phase = new RecordingPhase(f.player);
+            phase.start();
+            phase.move(to);
+            return phase.flags;
+        }
+    }
+
     private static final class RecordingPhase extends Phase {
         private int flags;
 

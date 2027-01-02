@@ -188,7 +188,10 @@ public class Phase extends Check implements PostPredictionListener {
                     if (ClientBlockProperties.isConnectingBlock(state)) {
                         continue;
                     }
-                    if (!bedrock && BlockIds.is(state, BlockIds.MOVING_PISTON) && wasShovedInto(box)) continue;
+                    if (!bedrock
+                            && (BlockIds.is(state, BlockIds.MOVING_PISTON)
+                                    || player.compensatedWorld.pistons.movedOnLastClientTick(blockPos))
+                            && wasShovedInto(box)) continue;
 
                     // Simply resync if the player has ghost blocks.
                     if (!bedrock && entersNothingInClientLevel(newBox, location)) {
@@ -247,7 +250,8 @@ public class Phase extends Check implements PostPredictionListener {
 
     /**
      * Whether a push of PistonMovingBlockEntity#moveCollidedEntities or #fixEntityWithinPistonBase may have left the
-     * player inside {@code moving} before the travel. The push ignores the moving blocks that move its way.
+     * player inside {@code moving} before the travel. The push ignores the moving blocks that move its way, which the
+     * server may have put down before the travel.
      */
     private boolean wasShovedInto(SimpleCollisionBox moving) {
         CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
