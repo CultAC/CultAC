@@ -4,11 +4,13 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.vec3d;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -24,6 +26,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.ArrayList;
@@ -43,7 +46,10 @@ class JavaFishingHookPullTest {
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final int OWNER = 100;
     private static final int HOOK = 101;
+    private static final int BOAT = 102;
     private static final byte PULL = 31;
+    /** A boat's float height for a source block's surface. */
+    private static final Vec3 BOAT_AT = new Vec3(0.5, FLOOR_Y + 1.523264312744146, 0.5);
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 GROUNDED = new Vec3(0, -0.0784000015258789, 0);
     private static final Vec3 OWNER_AT = new Vec3(3.5, FLOOR_Y, 0.5);
@@ -198,6 +204,48 @@ class JavaFishingHookPullTest {
                             stopped ? 0.0 : move.z)
                     .scale(0.92);
         }
+    }
+
+    /** From 26.3 a hook pulls a boat its own rider casts it at, and one another player hooks. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookPullsTheBoatThePlayerRows(Client client) throws Exception {
+        boolean pulls = client.client.isNewerThanOrEquals(ClientVersion.V_26_3);
+        for (boolean own : new boolean[] {true, false}) {
+            for (double share : new double[] {0.0, 1.0, 1.5}) {
+                try (var f = floatingBoat(client)) {
+                    int owner = own ? f.player.entityID : OWNER;
+                    if (!own) f.addRemotePlayer(OWNER, OWNER_AT, GameMode.SURVIVAL);
+                    spawn(f, HOOK, "minecraft:fishing_bobber", BOAT_AT.add(0, 0.3, 0), Vec3.ZERO, owner);
+                    hook(f, BOAT);
+                    for (int tick = 0; tick < 3; tick++) assertTrue(exact(f.rideTick(BOAT_AT, false)));
+                    pull(f);
+                    // AbstractBoat.getPassengerAttachmentPoint and Player.DEFAULT_VEHICLE_ATTACHMENT seat the rider.
+                    Vec3 from = own ? BOAT_AT.add(0, 0.5625 / 3.0 - 0.6, 0) : OWNER_AT;
+                    Vec3 pull = from.subtract(BOAT_AT.add(0, 0.5625 * 0.8, 0)).scale(0.1 * share);
+                    PredictionResult r =
+                            f.rideTick(BOAT_AT.add(pull.x * 0.9F, pull.y * 0.75, pull.z * 0.9F), false);
+                    boolean allowed = share == 0.0 || pulls && share == 1.0;
+                    assertEquals(allowed, exact(r), (own ? "own" : "other") + " share " + share + " " + describe(r));
+                }
+            }
+        }
+    }
+
+    private static JavaTickFixture floatingBoat(Client client) throws Exception {
+        var f = new JavaTickFixture(client.protocol, client.client);
+        f.water(new BlockPos(-4, FLOOR_Y, -4), new BlockPos(4, FLOOR_Y + 1, 4));
+        f.place(BOAT_AT, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_AT, 0, 0, 0);
+        f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_WATER;
+        f.setPassengers(BOAT, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.xRot = 0;
+        f.player.yRot = 0;
+        f.input(NONE);
+        f.tickEnd();
+        f.player.checkManager.getSimulationProcessor().seedStartingVelocity(Vec3.ZERO);
+        return f;
     }
 
     /** {@link #flown} into still water: one tick to turn BOBBING, one to float. */

@@ -401,7 +401,7 @@ public class WorldStageBuilder {
             desyncLastOnGround = DesyncStatus.UNKNOWN;
         }
 
-        SimpleCollisionBox fishingRodPulls = findFishingRodPullsBox(player);
+        SimpleCollisionBox fishingRodPulls = findFishingRodPullsBox(player, simulationContext.getVehicle());
 
         // Negative jump boost breaks onGround optimization
         boolean hasNegativeJumpBoost =
@@ -1705,17 +1705,18 @@ public class WorldStageBuilder {
         return primary != null ? primary : swept;
     }
 
-    private SimpleCollisionBox findFishingRodPullsBox(CultPlayer player) {
-        if (player.compensatedEntities.fishingRodPulls.isEmpty()) return null;
-
-        SimpleCollisionBox fishingRodPulls = new SimpleCollisionBox();
+    private SimpleCollisionBox findFishingRodPullsBox(CultPlayer player, PacketEntity vehicle) {
+        SimpleCollisionBox fishingRodPulls = null;
         for (FishingRodPull pull : player.compensatedEntities.fishingRodPulls) {
+            if (pull.vehicle() != vehicle) continue;
+            if (fishingRodPulls == null) fishingRodPulls = new SimpleCollisionBox();
+            double height = vehicle == null ? 1.8D : BoundingBoxSize.getHeight(player, vehicle);
             SimpleCollisionBox pullTo = pull.owner();
             SimpleCollisionBox hook = pull.hookPositions();
             Vec3 hookedFeet = pull.hookedFeet() != null
                     ? pull.hookedFeet()
                     : new Vec3(player.lastX, player.lastY, player.lastZ);
-            Vector3dm pullOrigin = new Vector3dm(hookedFeet.x, hookedFeet.y + 0.8 * 1.8, hookedFeet.z);
+            Vector3dm pullOrigin = new Vector3dm(hookedFeet.x, hookedFeet.y + 0.8 * height, hookedFeet.z);
 
             Vector3dm diff = new Vector3dm(pullTo.minX, pullTo.minY, pullTo.minZ)
                     .subtract(hook == null ? pullOrigin : new Vector3dm(hook.maxX, hook.maxY, hook.maxZ))

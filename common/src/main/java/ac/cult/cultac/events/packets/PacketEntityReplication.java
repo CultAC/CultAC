@@ -1692,17 +1692,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 if (!(hook instanceof PacketEntityHook)) return;
 
                 PacketEntityHook hookEntity = (PacketEntityHook) hook;
-                if (hookEntity.attached == player.entityID) {
+                PacketEntity vehicle = pulledVehicle(hookEntity.attached);
+                if (hookEntity.attached == player.entityID || vehicle != null) {
                     PacketEntity owner = player.compensatedEntities.getEntity(hookEntity.owner);
                     if (owner == null) return;
 
                     player.compensatedEntities.fishingRodPulls.add(FishingRodPull.of(
-                            player.compensatedEntities.currentMovementBox(owner),
+                            ownerBox(owner),
                             hookEntity.pullPositions(player),
                             hookEntity.attachedFeet(),
                             BoundingBoxSize.getWidth(player, owner),
                             BoundingBoxSize.getHeight(player, owner),
-                            hookEntity.pullHeightReach()));
+                            hookEntity.pullHeightReach(),
+                            vehicle));
                 }
             };
             whenHandled(event, Proof.BEFORE_NEXT_TICK, applyHookPull);
@@ -1719,6 +1721,25 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             PlayerObserver observer = player.observer;
             if (observer != null) observer.totemPopped();
         }
+    }
+
+    private SimpleCollisionBox ownerBox(PacketEntity owner) {
+        Vec3 seat = owner == player.compensatedEntities.playerEntity ? player.compensatedEntities.currentSeat() : null;
+        return seat == null
+                ? player.compensatedEntities.currentMovementBox(owner)
+                : GetBoundingBox.getPacketEntityBoundingBox(player, seat.x, seat.y, seat.z, owner);
+    }
+
+    /** From 26.3 FishingHook#pullEntity pulls every entity that canSimulateMovement: also a vehicle the player steers. */
+    private @Nullable PacketEntity pulledVehicle(int entityId) {
+        PacketEntity riding = player.compensatedEntities.playerEntity.getRiding();
+        return riding != null
+                        && riding.getEntityId() == entityId
+                        && !player.isBedrockMovement()
+                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                        && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(riding)
+                ? riding
+                : null;
     }
 
     @CultPacketHandler
