@@ -16,6 +16,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -132,6 +133,58 @@ class JavaPistonDragPhaseTest {
             var phase = new RecordingPhase(f.player);
             phase.start();
             phase.move(to);
+            return phase.flags;
+        }
+    }
+
+    /** From 26.3 the carry follows the travel, which brings the player nearer to the head the honey is pulled after. */
+    @Test
+    void theCarryOfAPulledHoneyBlockAfterTheTravelIsNoPhase() throws Exception {
+        assertEquals(0, flagsAfterPulledHoney(0.0, false));
+        assertEquals(1, flagsAfterPulledHoney(0.6, false));
+    }
+
+    /** PistonMovingBlockEntity.NOCLIP: the carry passes the head pulled its way and no head that crosses it. */
+    @Test
+    void theCarryIntoAHeadThatCrossesItFlags() throws Exception {
+        assertEquals(1, flagsAfterPulledHoney(0.0, true));
+    }
+
+    private static int flagsAfterPulledHoney(double past, boolean crossing) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4)) {
+            BlockPos piston = new BlockPos(0, FLOOR_Y - 1, 0);
+            int base = REGISTRY.with(STICKY_PISTON, "extended", "true");
+            int head = REGISTRY.with(REGISTRY.block("minecraft:piston_head").defaultState(), "facing", "south");
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 4; z++) {
+                    for (int y = 1; y <= 2; y++) {
+                        f.player.compensatedWorld.updateBlock(
+                                new BlockPos(x, FLOOR_Y - y, z),
+                                REGISTRY.block("minecraft:obsidian").defaultState());
+                    }
+                }
+            }
+            f.player.compensatedWorld.updateBlock(piston, base);
+            f.player.compensatedWorld.updateBlock(
+                    new BlockPos(0, FLOOR_Y - 1, 1), REGISTRY.with(head, "type", "sticky"));
+            f.player.compensatedWorld.updateBlock(
+                    new BlockPos(0, FLOOR_Y - 1, 2),
+                    REGISTRY.block("minecraft:honey_block").defaultState());
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y - 1, 3), 0);
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            Vec3 on = new Vec3(0.5, FLOOR_Y - 0.0625, 2.85);
+            f.place(on, Vec3.ZERO);
+            if (crossing) {
+                BlockPos beside = new BlockPos(-1, FLOOR_Y, 1);
+                int east = REGISTRY.with(STICKY_PISTON, "facing", "east");
+                f.player.compensatedWorld.updateBlock(beside, east);
+                JavaPistonSlimeLaunchTest.blockEvent(f, beside, 0, Direction.EAST.get3DDataValue(), east);
+            }
+            f.tick(on, true);
+            JavaPistonSlimeLaunchTest.blockEvent(f, piston, 1, SOUTH, base);
+            var phase = new RecordingPhase(f.player);
+            phase.start();
+            phase.move(on.add(0, 0, -0.1 - 0.5 - past));
             return phase.flags;
         }
     }

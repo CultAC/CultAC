@@ -41,6 +41,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jetbrains.annotations.Nullable;
 
 public final class CompensatedWorldPistons {
     private static final int AIR_STATE = BlockIds.AIR.defaultState();
@@ -531,8 +532,15 @@ public final class CompensatedWorldPistons {
 
     /** Whether the pass of {@link #pushOnLastClientTick} moved the block now at {@code pos}. */
     public boolean movedOnLastClientTick(BlockPos pos) {
-        for (PistonData data : activePistons) if (data.getMovingPositions().contains(pos)) return true;
-        return false;
+        return movementOnLastClientTick(pos) != null;
+    }
+
+    /** Where the pass of {@link #pushOnLastClientTick} moved the block now at {@code pos}, null when it did not. */
+    public @Nullable Direction movementOnLastClientTick(BlockPos pos) {
+        for (PistonData data : activePistons) {
+            if (data.getMovingPositions().contains(pos)) return data.getMovementDirection();
+        }
+        return null;
     }
 
     /**
