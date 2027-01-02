@@ -2584,6 +2584,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (entity == null) {
             return;
         }
+        if (movement.hasPosition) entity.leftWhereSteered = false;
         // ClientPacketListener#handleEntityPositionSync: lerpHeadTo, then the move, for an entity the client does not
         // move itself.
         if (movement.headSync != HeadSync.NONE && entity instanceof PacketEntityHorse horse) {
