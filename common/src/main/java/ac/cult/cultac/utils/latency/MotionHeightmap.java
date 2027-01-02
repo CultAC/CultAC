@@ -8,32 +8,43 @@ final class MotionHeightmap {
     private final int bits;
     private final int perWord;
     private final long mask;
-    private final long[] words;
+    /** Null while every height is zero. */
+    private long[] words;
+    /** Whether other columns read {@link #words}, which are then never written. */
+    private boolean shared;
 
     MotionHeightmap(int height) {
         bits = 32 - Integer.numberOfLeadingZeros(height);
         perWord = Long.SIZE / bits;
         mask = (1L << bits) - 1;
-        words = new long[(256 + perWord - 1) / perWord];
     }
 
     int get(int column) {
-        return (int) (words[column / perWord] >>> ((column % perWord) * bits) & mask);
+        return words == null ? 0 : (int) (words[column / perWord] >>> ((column % perWord) * bits) & mask);
     }
 
     private void set(int column, int height) {
         int shift = (column % perWord) * bits;
+        if (words == null) words = new long[wordCount()];
+        else if (shared) words = words.clone();
+        shared = false;
         words[column / perWord] = words[column / perWord] & ~(mask << shift) | ((long) height & mask) << shift;
     }
 
     // Heightmap.setRawData/primeHeightmaps (26.3): a wrong length primes the supplied
     // sections, leaving existing values for columns where no matching block is found.
-    boolean load(long[] received) {
-        if (received.length == words.length) {
-            System.arraycopy(received, 0, words, 0, words.length);
-            return true;
-        }
-        return false;
+    boolean fits(long[] received) {
+        return received.length == wordCount();
+    }
+
+    /** Takes {@code received}, which {@link #fits} and nobody writes again. */
+    void share(long[] received) {
+        words = received;
+        shared = true;
+    }
+
+    private int wordCount() {
+        return (256 + perWord - 1) / perWord;
     }
 
     void prime(int scanHeight, IntUnaryOperator stateAt, IntPredicate opaque) {
