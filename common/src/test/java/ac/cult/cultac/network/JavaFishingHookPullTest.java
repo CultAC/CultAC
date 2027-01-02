@@ -232,6 +232,21 @@ class JavaFishingHookPullTest {
         }
     }
 
+    /** Entity#rideTick zeroes the delta movement of a rider, so a pull on it does not last until it dismounts. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aRideTickDropsThePullOnTheRider(Client client) throws Exception {
+        try (var f = floatingBoat(client)) {
+            f.addRemotePlayer(OWNER, OWNER_AT, GameMode.SURVIVAL);
+            spawn(f, HOOK, "minecraft:fishing_bobber", BOAT_AT.add(0, 0.3, 0), Vec3.ZERO, OWNER);
+            hook(f, f.player.entityID);
+            for (int pulls = 0; pulls < 3; pulls++) pull(f);
+            assertEquals(3, f.player.compensatedEntities.fishingRodPulls.size());
+            f.rideTick(BOAT_AT, false);
+            assertEquals(0, f.player.compensatedEntities.fishingRodPulls.size());
+        }
+    }
+
     private static JavaTickFixture floatingBoat(Client client) throws Exception {
         var f = new JavaTickFixture(client.protocol, client.client);
         f.water(new BlockPos(-4, FLOOR_Y, -4), new BlockPos(4, FLOOR_Y + 1, 4));
