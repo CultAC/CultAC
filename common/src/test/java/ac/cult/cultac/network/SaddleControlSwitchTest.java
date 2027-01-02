@@ -133,6 +133,30 @@ class SaddleControlSwitchTest {
         }
     }
 
+    /** The server took none of the steered moves, so the donkey's tracked position stays behind the client's. */
+    @Test
+    void aMountLeftUnsaddledStaysWhereTheClientSteeredItUntilAServerMove() throws Exception {
+        try (var f = ridden()) {
+            move(f, STEP);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.rideTick();
+            saddle(f);
+            assertWalksForwardAlongPath(f, 0.98F, 0.175F);
+            PacketEntity donkey = f.player.compensatedEntities.getEntity(DONKEY);
+            Vec3 left = donkey.clientPhysicalPosition;
+            move(f, (short) 0);
+            sendSaddle(f, SimItemStack.EMPTY);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.rideTick();
+            f.rideTick();
+            assertEquals(left, donkey.clientPhysicalPosition);
+
+            move(f, STEP);
+            for (int i = 0; i < 4; i++) f.rideTick();
+            assertEquals(START.add(2 * PATH, 0, 0), donkey.clientPhysicalPosition);
+        }
+    }
+
     /** A rejected click is undone by the server's set_slot, which empties the client's saddle again. */
     @Test
     void aSaddleClickTheServerRejectsHandsControlBackAtItsCorrection() throws Exception {
