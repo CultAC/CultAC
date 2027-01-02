@@ -57,7 +57,7 @@ public class CollisionModifier implements UncertaintyHandler {
     private final List<SimpleCollisionBox> probeUnknown = new ArrayList<>();
     private final SimpleCollisionBox probeBox = new SimpleCollisionBox();
     private final SimpleCollisionBox probeEntityBox = new SimpleCollisionBox();
-    private final SimpleCollisionBox probeBlockQuery = new SimpleCollisionBox();
+    private final SimpleCollisionBox probeMoveQuery = new SimpleCollisionBox();
     private final SimpleCollisionBox probeEntityScratch = new SimpleCollisionBox();
     private final SimpleCollisionBox probeEntityRegion = new SimpleCollisionBox();
     private final SimpleCollisionBox probeGrabBox = new SimpleCollisionBox();
@@ -882,28 +882,28 @@ public class CollisionModifier implements UncertaintyHandler {
             if (target.y > 0) grabBoxesBB.maxY += target.y;
         }
         grabBoxesBB.expand(maxEpsilon(dimensions.epsilon()));
-        // Entity#collide gathers block shapes through expandTowards(movement), and that movement carries the input.
-        SimpleCollisionBox blockQuery = horizontalInputReach > 0.0D
-                ? probeBlockQuery
+        // Entity#collide gathers entities and block shapes through expandTowards(movement), which carries the input.
+        SimpleCollisionBox moveQuery = horizontalInputReach > 0.0D
+                ? probeMoveQuery
                         .set(grabBoxesBB)
                         .expand(horizontalInputReach * stuckSpeed.x, 0.0D, horizontalInputReach * stuckSpeed.z)
                 : grabBoxesBB;
 
         List<SimpleCollisionBox> collisions = probeCollisions;
         collisions.clear();
-        gatherBlocks(player, blockQuery, collisions, playerPos.y, actor, pool);
+        gatherBlocks(player, moveQuery, collisions, playerPos.y, actor, pool);
 
         List<SimpleCollisionBox> found = probeUnknown;
         found.clear();
         UnknownCollisionProvider.addMovementUnknownCollisions(
-                player, context, playerPos, grabBoxesBB, found, probeEntityBox, probeEntityScratch);
+                player, context, playerPos, moveQuery, found, probeEntityBox, probeEntityScratch);
 
         // slight optimization
-        if (!found.isEmpty()) found.removeIf(unknownBox -> !unknownBox.isIntersected(grabBoxesBB));
+        if (!found.isEmpty()) found.removeIf(unknownBox -> !unknownBox.isIntersected(moveQuery));
 
         if (!found.isEmpty()) {
             SimpleCollisionBox region = attemptedMovementExtents == null
-                    ? probeEntityRegion.set(blockQuery)
+                    ? probeEntityRegion.set(moveQuery)
                     : probeEntityRegion.expand(maxEpsilon(dimensions.epsilon()));
             if (attemptedMovementExtents != null && horizontalInputReach > 0.0D) {
                 region.expand(horizontalInputReach * stuckSpeed.x, 0.0D, horizontalInputReach * stuckSpeed.z);
@@ -935,7 +935,7 @@ public class CollisionModifier implements UncertaintyHandler {
                         player,
                         context,
                         found,
-                        grabBoxesBB,
+                        moveQuery,
                         minY,
                         candidateY,
                         target,
@@ -954,7 +954,7 @@ public class CollisionModifier implements UncertaintyHandler {
                     && !player.isBedrockMovement()
                     && !context.getLastOnGround().determineOptimistically()
                     && (!pushedBeforeTravel(player, context)
-                            || knownSidewaysPass(player, context, shove, grabBoxesBB, found))) {
+                            || knownSidewaysPass(player, context, shove, moveQuery, found))) {
                 // Entity#collide moves an airborne player along Y first, against shapes over its starting footprint.
                 // A computed sideways piston pass has already moved that footprint before the travel.
                 SimpleCollisionBox start = context.getFromMaximumExtent(probeStartBox);
@@ -1815,7 +1815,7 @@ public class CollisionModifier implements UncertaintyHandler {
             CultPlayer player,
             SimulationContext context,
             List<SimpleCollisionBox> found,
-            SimpleCollisionBox grabBoxesBB,
+            SimpleCollisionBox moveQuery,
             double minY,
             double candidateY,
             Vec3 target,
@@ -1830,7 +1830,7 @@ public class CollisionModifier implements UncertaintyHandler {
             CollisionBoxPool pool) {
         List<SimpleCollisionBox> pistons = probePistonBoxes;
         pistons.clear();
-        player.compensatedWorld.addDynamicBlockCollisionUncertaintyBoxes(grabBoxesBB, pistons);
+        player.compensatedWorld.addDynamicBlockCollisionUncertaintyBoxes(moveQuery, pistons);
         if (pistons.size() != found.size()) return null;
 
         SimpleCollisionBox from = context.getFromMaximumExtent(probeStartBox);
@@ -1840,10 +1840,10 @@ public class CollisionModifier implements UncertaintyHandler {
         if (attemptedMovementExtents != null) requested.union(attemptedMovementExtents);
         requested.minY = Math.min(requested.minY, minY);
         boolean clearX = clearsBesideMovingPistons(
-                player, context, from, grabBoxesBB, Collisions.Axis.X, target, requested, horizontalInputReach,
+                player, context, from, moveQuery, Collisions.Axis.X, target, requested, horizontalInputReach,
                 playerPos, actor, pool);
         boolean clearZ = clearsBesideMovingPistons(
-                player, context, from, grabBoxesBB, Collisions.Axis.Z, target, requested, horizontalInputReach,
+                player, context, from, moveQuery, Collisions.Axis.Z, target, requested, horizontalInputReach,
                 playerPos, actor, pool);
         // For a shove after travel, Entity#collide tests the fall first at the original footprint.
         // With nothing below the feet, neither the airborne travel nor a sideways shove can step.
@@ -1871,13 +1871,13 @@ public class CollisionModifier implements UncertaintyHandler {
         boolean atWall = clearX != clearZ
                 && !ExternalMovementUncertainty.mayShove(
                         player, context, player.checkManager.getSimulationProcessor().getLastPrediction())
-                && !player.compensatedWorld.hasOpenShulkerCollision(grabBoxesBB)
+                && !player.compensatedWorld.hasOpenShulkerCollision(moveQuery)
                 && !context.getLastOnGround().determineOptimistically()
                 && target.y >= 0.0D
                 && stopsAtBlock(
                         player,
                         context,
-                        grabBoxesBB,
+                        moveQuery,
                         target,
                         clearX ? blocks.getZ() : blocks.getX(),
                         clearX ? Collisions.Axis.Z : Collisions.Axis.X,

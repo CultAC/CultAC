@@ -10,10 +10,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.math.VanillaMath;
@@ -35,6 +37,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 class JavaShulkerEntityCollisionTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final double FALL = 0.0784000015258789;
     // The x of a player whose box touches the shulker's side.
     private static final double BESIDE = 1.300000011920929;
@@ -77,6 +81,34 @@ class JavaShulkerEntityCollisionTest {
                 PredictionResult lifted = f.tick(new Vec3(BESIDE, FLOOR_Y + 0.05, 0.5), false);
                 assertFalse(lifted.getFlags().isEmpty(), "phase " + phase + " " + describe(lifted));
             }
+        }
+    }
+
+    /** Entity#collide sweeps the input too, so a player at rest against a shulker sprints along its side. */
+    @Test
+    void aSprintStartedAgainstAShulkerSlidesAlongIt() throws Exception {
+        PredictionResult result = sprintAlongShulker(55.0F);
+        assertTrue(exact(result) && result.getFlags().isEmpty(), describe(result));
+    }
+
+    @Test
+    void aSidewaysSprintFacingAwayFromAShulkerIsFlagged() throws Exception {
+        PredictionResult result = sprintAlongShulker(-55.0F);
+        assertTrue(result.hasFlag(InputKeys.class), describe(result));
+    }
+
+    /** The first tick of a sprint facing {@code yaw} from rest against the shulker's side, moving along +z only. */
+    private static PredictionResult sprintAlongShulker(float yaw) throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            shulker(f);
+            f.place(new Vec3(BESIDE, FLOOR_Y, 0.5), new Vec3(0, -FALL, 0));
+            f.player.onGround = f.player.lastOnGround = true;
+            f.player.xRot = yaw;
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.input(FORWARD);
+            double input = (double) 0.98F * (float) ((double) 0.1F * (1.0D + (double) 0.3F));
+            double z = input * VanillaMath.cos(ClientVersion.V_26_3, yaw * 0.017453292f);
+            return f.tick(new Vec3(BESIDE, FLOOR_Y, 0.5 + z), true);
         }
     }
 
