@@ -4,12 +4,14 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerThrow;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -27,6 +29,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -46,7 +49,7 @@ class AutoclickerThrowTest {
                 if (movement) c.rejectedMovement();
                 c.rejectedTickEnd();
                 c.idle(IDLE + 2);
-                assertEquals(1, c.check.getViolations(), "movement " + movement);
+                assertEquals(1, c.flags, "movement " + movement);
             }
         }
     }
@@ -57,7 +60,7 @@ class AutoclickerThrowTest {
             var c = new Client(f, BOTTLE);
             for (int t = 0; t < 63; t++) c.tick(t % 21 == 0 ? Throw.TAIL_AFTER_KEEP_ALIVE : Throw.NONE, false);
             c.idle(IDLE + 1);
-            assertEquals(3, c.check.getViolations());
+            assertEquals(3, c.flags);
         }
     }
 
@@ -68,7 +71,7 @@ class AutoclickerThrowTest {
             var c = new Client(f, BOTTLE);
             for (int t = 0; t < 63; t++) c.tick(t % 21 == 0 ? Throw.TAIL : Throw.NONE, true);
             c.idle(IDLE + 1);
-            assertEquals(3, c.check.getViolations());
+            assertEquals(3, c.flags);
         }
     }
 
@@ -78,7 +81,51 @@ class AutoclickerThrowTest {
             var c = new Client(f, BOTTLE);
             for (int t = 0; t < 12; t++) c.tick(t % 4 == 0 ? Throw.TAIL : Throw.NONE, true);
             c.idle(IDLE + 1);
-            assertEquals(1, c.check.getViolations());
+            assertEquals(1, c.flags);
+        }
+    }
+
+    /** The checks were off while the client ran the rest of the tick and turned. */
+    @Test
+    void aUseAheadOfAStopDoesNotFlagBehindIt() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var c = new Client(f, BOTTLE);
+            c.useInTick(false);
+            c.check.serverLeft(true);
+            c.pong();
+            c.idle(IDLE + 2);
+            assertEquals(0, c.flags);
+        }
+    }
+
+    /** Flags of a check on trial reach no alert and no punishment. */
+    @Test
+    void aFlagCountsNoViolation() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var c = new Client(f, BOTTLE);
+            c.tick(Throw.TAIL_FRAMED, true);
+            c.idle(IDLE + 2);
+            assertEquals(1, c.flags);
+            assertEquals(0, c.check.getViolations());
+        }
+    }
+
+    /** Minecraft#handleKeybinds throws within the tick, as fast as the key is clicked. */
+    @Test
+    void throwsOfAClickedKeyDoNotFlag() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var c = new Client(f, BOTTLE);
+            for (int t = 0; t < 60; t++) {
+                boolean turn = t % 2 == 0;
+                for (int click = 0; click <= t % 3; click++) {
+                    c.useInTick(turn);
+                    c.swing();
+                }
+                c.tick(Throw.NONE, turn);
+                c.pong();
+            }
+            c.idle(IDLE + 2);
+            assertEquals(0, c.flags);
         }
     }
 
@@ -91,7 +138,7 @@ class AutoclickerThrowTest {
                 c.tick(t % 3 == 0 ? Throw.TAIL : Throw.NONE, true);
             }
             c.idle(IDLE + 1);
-            assertEquals(0, c.check.getViolations());
+            assertEquals(0, c.flags);
         }
     }
 
@@ -108,6 +155,7 @@ class AutoclickerThrowTest {
     private static final class Client {
         final JavaTickFixture f;
         final AutoclickerThrow check;
+        int flags;
         float yaw = 10.0f;
         final float pitch = 20.0f;
         int sequence;
@@ -116,8 +164,17 @@ class AutoclickerThrowTest {
         Client(JavaTickFixture f, String item) throws Exception {
             this.f = f;
             check = f.player.checkManager.getListener(AutoclickerThrow.class);
-            check.setEnabled(true);
-            f.player.setExperimentalChecks(true);
+            // No punishments group holds it on any network that runs skip-unheld-checks.
+            check.hold(false, true);
+            assertTrue(check.runs());
+            f.player.observer = new PlayerObserver() {
+                @Override
+                public void flagged(Check flagged, double violations, Supplier<String> verbose) {
+                    if (flagged != check) return;
+                    flags++;
+                    assertEquals(item, verbose.get());
+                }
+            };
             hold(Inventory.HOTBAR_OFFSET, item);
             f.player.getInventory().selectHotbarSlot(0);
             f.place(START, Vec3.ZERO);
