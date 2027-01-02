@@ -6,12 +6,15 @@ import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerCombatKill;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundClientCommand;
 import ac.cult.cultac.protocol.value.ClientCommandAction;
 import ac.cult.cultac.protocol.value.GameEventType;
+import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 
 @CheckData(
         name = "BadPacketsM",
@@ -28,6 +31,11 @@ public class BadPacketsM extends Check implements CheckListener {
     private int exempt;
     // Whether a DeathScreen, or the confirmation its "Title Screen" button opens, may be the client's screen.
     private boolean menu;
+    // Health packets sent that leave LivingEntity#isDeadOrDying true, and how many of them a handled health above 0 came
+    // after. Without a death screen Gui#tick (before 26.2 Minecraft#tick) runs setScreen(null), which respawns the
+    // player, in every tick it is true.
+    private int deathsSent;
+    private int deathsRestored;
 
     @Override
     protected void onResume() {
@@ -46,7 +54,7 @@ public class BadPacketsM extends Check implements CheckListener {
             return;
         }
 
-        if (!player.compensatedEntities.getSelf().isDead && !menu) {
+        if (!player.compensatedEntities.getSelf().isDead && !menu && deathsSent == deathsRestored) {
             flag(); // don't cancel in case of a false positive
         }
 
@@ -94,6 +102,32 @@ public class BadPacketsM extends Check implements CheckListener {
         } else {
             exempt++;
         }
+    }
+
+    @CultPacketHandler
+    public void onSetEntityData(PacketSendEvent<EntityMetadata> event, CultPlayer player, EntityMetadata packet) {
+        if (packet.id() != player.entityID) return;
+        EntityMetadata.Entry health =
+                WatchableIndexUtil.getIndex(packet.packedItems(), WatchableIndexUtil.LIVING_HEALTH);
+        if (health != null && health.value() instanceof Float value) onHealthSent(event, value);
+    }
+
+    @CultPacketHandler
+    public void onSetHealth(
+            PacketSendEvent<ClientboundSetHealth> event, CultPlayer player, ClientboundSetHealth packet) {
+        onHealthSent(event, packet.health());
+    }
+
+    private void onHealthSent(PacketSendEvent<?> event, float health) {
+        if (health <= 0.0F) {
+            deathsSent++;
+            return;
+        }
+        int before = deathsSent;
+        if (before == deathsRestored) return;
+        // Only a ping written after the packet proves the client handled it.
+        event.getTasksAfterSend()
+                .add(() -> player.latencyUtils.addRealTimeTaskNext(() -> deathsRestored = before));
     }
 
     public void onRespawn() {
