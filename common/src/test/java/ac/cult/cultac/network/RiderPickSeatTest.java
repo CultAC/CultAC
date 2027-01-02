@@ -3,6 +3,8 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -96,6 +98,57 @@ class RiderPickSeatTest {
             attack(f, -90.0F, 0.0F);
             assertTrue(hitboxes.violations > 0, "the ride tick carried the attacker past the player");
         }
+    }
+
+    /** Two players mount one stand between two ticks: the pick sees both where they stood. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPlayerWhoMountsWithTheAttackerIsPickedWhereItStood(ClientVersion version) throws Exception {
+        for (boolean aimsAtTheSeat : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                mountTogether(f, version);
+                float pitch = aimsAtTheSeat ? -89.0F : 0.0F;
+                f.player.lastTickYRot = pitch;
+                PlayerHitboxes hitboxes = attack(f, 0.0F, pitch);
+                assertEquals(aimsAtTheSeat ? 1 : 0, hitboxes.violations, "aims at the seat: " + aimsAtTheSeat);
+            }
+        }
+    }
+
+    /** The ride tick that seats the attacker seats the other riders, however Cult learns of it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aRideTickProvenWithoutItsTickEndSeatsTheOtherRidersToo(ClientVersion version) throws Exception {
+        for (boolean rejectedTick : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                mountTogether(f, version);
+                var entities = f.player.compensatedEntities;
+                assertNotNull(entities.getEntity(TARGET).heldSeat);
+                if (rejectedTick) {
+                    entities.onRejectedTickEnd();
+                } else {
+                    long mounted = System.nanoTime();
+                    for (int ms = 50; ms <= 2500; ms += 50)
+                        entities.pongAnswered(mounted + ms * MS, mounted + (ms + 30) * MS);
+                }
+                assertNull(entities.getEntity(TARGET).heldSeat, "rejected tick: " + rejectedTick);
+            }
+        }
+    }
+
+    private static void mountTogether(JavaTickFixture f, ClientVersion version) throws Exception {
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        f.place(STANDING, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(STAND, EntityTypeIds.ARMOR_STAND, STANDING.add(0, 1, 0), 0, 0, 0);
+        f.addRemotePlayer(TARGET, STANDING.add(0, 0, 2), GameMode.SURVIVAL);
+        f.player.checkManager.getCheck(PlayerReach.class).setEnabled(true);
+        f.player.checkManager.getCheck(PlayerHitboxes.class).setEnabled(true);
+        f.setPassengers(STAND, List.of(f.player.entityID, TARGET));
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     /** A player seated by a later frame answers the teleport of its dismount from that seat. */

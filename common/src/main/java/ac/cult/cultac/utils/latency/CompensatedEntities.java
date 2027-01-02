@@ -756,14 +756,16 @@ public class CompensatedEntities {
                 clearHeldSeat(vehicle);
                 vehicle = vehicle.getRiding();
             }
+            // tickPassenger always ticks the other players on the same vehicle.
+            for (PacketEntity rider : tickedVehicle.passengers) {
+                if (rider instanceof PacketEntityPlayer) clearHeldSeat(rider);
+            }
         }
         for (int i = 0, size = interpolatingRiders.size(); i < size; i++) {
             PacketEntity rider = interpolatingRiders.get(i);
             RiderInterpolation interpolation = rider.riderInterpolation;
             if (interpolation == null) continue;
-            // tickPassenger always ticks the other players on the same vehicle.
             if (tickedVehicle != null && rider.getRiding() == tickedVehicle && rider instanceof PacketEntityPlayer) {
-                clearHeldSeat(rider);
                 interpolation.setRideTicks(true);
             } else {
                 interpolation.setRideTicks(takesRideTick(rider, interpolation));
@@ -1371,7 +1373,14 @@ public class CompensatedEntities {
         vehicles.endUncontrolledRootTick(selfRidingRoot());
         updatePassengerPositions();
         player.checkManager.getSimulationProcessor().recordRideTick();
+        seatOwnHeldRiders();
         recordRideTickSeat();
+    }
+
+    /** The ride tick that seated the local player seated the other riders of its root too. */
+    private void seatOwnHeldRiders() {
+        PacketEntity root = activeHeldSeats > 0 ? selfRidingRoot() : null;
+        if (root != null) seatHeldPassengers(root, 0);
     }
 
     /** Records every seat the local player's vehicle may hold it in now as the seats its next pick starts from. */
@@ -1429,6 +1438,7 @@ public class CompensatedEntities {
         if (tickOwedAt == 0) {
             if (sentAt - mountAnsweredAt > FRAME_NANOS + mountTickNanos) tickOwedAt = now;
         } else if (sentAt - tickOwedAt > FRAME_NANOS) {
+            seatOwnHeldRiders();
             recordRideTickSeat();
         }
     }

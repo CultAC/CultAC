@@ -700,11 +700,15 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
         // For a Bedrock client Cult models float positions and the range of positions a pending move spans; the
         // packet-position margin covers neither.
+        // Entity#startRiding moves nobody: a rider is picked where it stood until its vehicle's tick seats it.
+        PacketEntity.HeldSeat held = player.isBedrockMovement() ? null : reachEntity.heldSeat;
         SimpleCollisionBox movementBox = reachEntity.toBoundingBox(
                 player,
-                player.isBedrockMovement()
-                        ? reachEntity.getPossibleMovementCollisionBoxes()
-                        : reachEntity.getPossibleCollisionBoxes());
+                held != null
+                        ? held.box().copy()
+                        : player.isBedrockMovement()
+                                ? reachEntity.getPossibleMovementCollisionBoxes()
+                                : reachEntity.getPossibleCollisionBoxes());
         if (player.isBedrockMovement() && reachEntity.type == EntityTypeIds.RAVAGER)
             return ravagerPickBox(reachEntity, movementBox);
         float movementWidth = BoundingBoxSize.getWidth(player, reachEntity);
