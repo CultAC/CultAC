@@ -1254,6 +1254,14 @@ public class CompensatedWorld {
         unlitCrops.replace(pos.asLong(), clientWireSequence);
     }
 
+    /**
+     * Whether the server has sent no column at {@code pos}. A client that kept its terrain there acts on blocks this
+     * world reads as air.
+     */
+    public boolean lacksColumn(BlockPos pos) {
+        return getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null;
+    }
+
     /** Whether the client may have refused a crop of {@link #plantedCrop}. */
     public boolean mayRefuseUnlitCrops() {
         return !unlitCrops.isEmpty();

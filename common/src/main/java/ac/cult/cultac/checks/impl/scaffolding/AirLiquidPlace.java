@@ -36,6 +36,7 @@ public class AirLiquidPlace extends BlockPlaceCheck {
 
     private boolean isValidSupport(BlockPlace place) {
         var world = player.compensatedWorld;
+        if (world.lacksColumn(place.getPlacedAgainstBlockLocation())) return true;
         Supplier<Boolean> valid = () -> isValidSupport(world.getBlockStateIdAt(place.getPlacedAgainstBlockLocation()));
         return valid.get()
                 || world.mayRefuseUnlitCrops() && world.withoutUnlitCrops(valid);
