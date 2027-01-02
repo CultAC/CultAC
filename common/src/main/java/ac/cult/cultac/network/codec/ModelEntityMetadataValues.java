@@ -1,7 +1,5 @@
 package ac.cult.cultac.network.codec;
 
-import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.data.ItemRegistry;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -13,6 +11,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.util.concurrent.FastThreadLocal;
@@ -28,10 +27,6 @@ import java.util.function.Function;
  * copied from any other input.
  */
 final class ModelEntityMetadataValues {
-    private static final class Defaults {
-        private static final ItemRegistry ITEMS = new ItemRegistry(DataTables.defaults());
-    }
-
     // Host-owned threads outlive a runtime generation, so their map holds only host-loaded types.
     private static final FastThreadLocal<WeakReference<Scratch>> THREAD_SCRATCH = new FastThreadLocal<>();
 
@@ -59,7 +54,7 @@ final class ModelEntityMetadataValues {
         this.decoder = decoder;
         this.version = version;
         this.registries = registries;
-        this.items = new ModelItemValues(decoder, version, registries, Defaults.ITEMS);
+        this.items = new ModelItemValues(decoder, version, registries, ItemUtil.modelItems());
         this.paintings = paintings;
     }
 
