@@ -384,7 +384,7 @@ public final class ReportedKeyInput {
                         case SWIMMING -> ClientKeyInput.swimmingTravelInput(player, context, keys, itemUse, speed);
                         case WADING -> ClientKeyInput.wadingTravelInput(player, context, keys, itemUse, slow, speed);
                         case ON_FOOT -> ClientKeyInput.onFootTravelInput(player, context, keys, itemUse, slow, speed);
-                        case DEFAULT -> ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
+                        case DEFAULT -> ClientKeyInput.posedTravelInput(player, context, keys, itemUse, slow, speed);
                     };
                     if (input == null) return null;
                     inputs.add(input);

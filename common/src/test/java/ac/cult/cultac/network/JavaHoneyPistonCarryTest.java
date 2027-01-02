@@ -14,9 +14,11 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** PistonMovingBlockEntity#moveStuckEntities carries a player on a honey block half a block in each of its two ticks. */
 class JavaHoneyPistonCarryTest {
@@ -134,6 +136,26 @@ class JavaHoneyPistonCarryTest {
                 at = at.add(0, 0.0625, 0.5 + own);
                 assertExact(f.tick(at, !after));
             }
+        }
+    }
+
+    /** Neither standing nor crouching fits inside the honey, so nothing slows the input of the player who walks there. */
+    @ParameterizedTest
+    @ValueSource(doubles = {0.0, 0.02})
+    void aPlayerWalksInsidePulledHoneyAtFullInput(double past) throws Exception {
+        Vec3 at = new Vec3(0.3F, FLOOR_Y - 1, 3.5);
+        try (var f = pulled(ClientVersion.V_26_4, at)) {
+            f.player.xRot = 177.5F;
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
+            double own = -0.98 * 0.13 * Math.cos(Math.toRadians(2.5));
+            at = at.add(0, 0, own - 0.5);
+            assertExact(f.tick(at, false));
+            own = own * (0.6F * 0.91F) - 0.98 * 0.026 * Math.cos(Math.toRadians(2.5));
+            at = at.add(0, 0, own - 0.51 - past);
+            PredictionResult pushed = f.tick(at, false);
+            if (past == 0.0) assertExact(pushed);
+            else assertFalse(exact(pushed));
         }
     }
 
