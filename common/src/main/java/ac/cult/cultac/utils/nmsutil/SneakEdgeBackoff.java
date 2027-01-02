@@ -6,8 +6,10 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.SwimSpaceShift;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -731,9 +733,8 @@ public final class SneakEdgeBackoff {
         if (input == null) return null;
         Vec3 current = current(player, context, start, water);
         double startX = current == null ? start.x : start.x + current.x;
-        double startY = current == null ? start.y : start.y + current.y;
         double startZ = current == null ? start.z : start.z + current.z;
-        Vec3 delta = new Vec3(startX + input.x, heldDeltaY(player, context, startY, water), startZ + input.z);
+        Vec3 delta = new Vec3(startX + input.x, heldDeltaY(player, context, start, current, water), startZ + input.z);
         if (!Double.isFinite(delta.x) || !Double.isFinite(delta.z)) return null;
         return delta;
     }
@@ -746,8 +747,7 @@ public final class SneakEdgeBackoff {
         if (!appliesTo(player)) return initial.y > 0.0D;
         for (boolean water : waterStates(context)) {
             Vec3 current = current(player, context, initial, water);
-            double startY = current == null ? initial.y : initial.y + current.y;
-            if (!(heldDeltaY(player, context, startY, water) > 0.0D)) return false;
+            if (!(heldDeltaY(player, context, initial, current, water) > 0.0D)) return false;
         }
         return true;
     }
@@ -764,13 +764,20 @@ public final class SneakEdgeBackoff {
     }
 
     /**
-     * The delta's y from {@code startY} with shift held: LocalPlayer#aiStep's goDownInWater adds -0.04F in water, then
-     * LivingEntity#aiStep zeroes a y under 0.003 and runs a held jump, and Player#travel pulls a swimmer's y toward its
-     * look.
+     * The delta's y from {@code start} and the {@code current} with shift held: LocalPlayer#aiStep's goDownInWater adds
+     * -0.04F in water, then LivingEntity#aiStep zeroes a y under 0.003 and runs a held jump, and Player#travel pulls a
+     * swimmer's y toward its look. {@code start} holds its tick's threshold and jumpInLiquid without the sink.
      */
-    private static double heldDeltaY(CultPlayer player, SimulationContext context, double startY, boolean water) {
-        double deltaY = water ? startY + (double) -0.04F : startY;
+    private static double heldDeltaY(
+            CultPlayer player, SimulationContext context, PredVector start, Vec3 current, boolean water) {
+        double deltaY = current == null ? start.y : start.y + current.y;
+        double jump = 0.0D;
+        if (water) {
+            jump = start.additionOfReason(VelocityTransformer.LIQUID_JUMP_REASON).y;
+            deltaY += SwimSpaceShift.carryCutBeforeSink(context, start) - jump + (double) -0.04F;
+        }
         if (Math.abs(deltaY) < 0.003D) deltaY = 0.0D;
+        deltaY += jump;
         if (water && jumpsInWaterFromGround(player, context)) deltaY += 0.04F;
         return water && context.getWorldData().isSwimming() ? swimPull(player, context, deltaY) : deltaY;
     }
