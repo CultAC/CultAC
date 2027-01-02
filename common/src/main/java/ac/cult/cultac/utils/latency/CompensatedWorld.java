@@ -8,6 +8,7 @@ import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.SimFluidState;
+import ac.cult.cultac.bedrock.player.BedrockRainCover;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -2131,6 +2132,29 @@ public class CompensatedWorld {
             if (facts.has(StateFacts.SOLID_RENDER) || !facts.has(StateFacts.PROPAGATES_SKYLIGHT)) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether rain can reach a Bedrock player standing at {@code feet}: a column the player touches has no
+     * {@link BedrockRainCover} above it. Biomes are left out, so this may allow rain where the client has none.
+     */
+    public boolean bedrockRainReaches(Vec3 feet) {
+        if (!isRaining) return false;
+        int above = CultMath.floor(feet.y + 1.8D) + 1;
+        for (int x = CultMath.floor(feet.x - 0.3D); x <= CultMath.floor(feet.x + 0.3D); x++) {
+            for (int z = CultMath.floor(feet.z - 0.3D); z <= CultMath.floor(feet.z + 0.3D); z++) {
+                if (!bedrockCovered(x, above, z)) return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean bedrockCovered(int x, int fromY, int z) {
+        int top = clientMotionBlockingHeightAt(x, z);
+        for (int y = Math.max(fromY, minHeight); y < top; y++) {
+            if (BedrockRainCover.covers(getBlockStateIdAt(x, y, z))) return true;
+        }
+        return false;
     }
 
     /** Level.getHeight(MOTION_BLOCKING): first available Y, including missing/out-of-world fallbacks. */

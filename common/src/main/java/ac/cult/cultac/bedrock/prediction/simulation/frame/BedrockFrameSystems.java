@@ -85,7 +85,7 @@ public final class BedrockFrameSystems {
 
         BedrockFluidMovementSource movementSource = BedrockFluidMovementSourceResolver.fromContext(
                 facts.context(), input.previousState().physicalFeetPosition().y());
-        velocity = velocity.add(movementSource.appliedDelta());
+        velocity = BedrockMath.addFloats(velocity, movementSource.appliedDelta());
         BedrockSwimmingMovement.SwimmingState swimming =
                 facts.swimming().afterActions(intent, facts.context().inWater());
         facts = facts.withSwimming(swimming);

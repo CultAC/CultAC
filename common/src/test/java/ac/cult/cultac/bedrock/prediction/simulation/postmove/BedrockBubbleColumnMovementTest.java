@@ -14,7 +14,7 @@ public final class BedrockBubbleColumnMovementTest {
                 BubbleColumnLayer.inside(4, false, 0L, Long.MAX_VALUE),
                 BubbleColumnLayer.inside(4, true, 0L, Long.MAX_VALUE)));
 
-        assertEquals(0.03D, BedrockBubbleColumnMovement.velocityY(state, 0.0D, 4.0D, 1L), 1.0E-12D);
+        assertEquals(0.03F, BedrockBubbleColumnMovement.velocityY(state, 0.0F, 4.0D, 1L), 1.0E-7F);
     }
 
     @Test
@@ -26,8 +26,8 @@ public final class BedrockBubbleColumnMovementTest {
                 BubbleColumnLayer.inside(4, true, 0L, Long.MAX_VALUE),
                 BubbleColumnLayer.above(5, true, 0L, Long.MAX_VALUE)));
 
-        assertEquals(0.8D, BedrockBubbleColumnMovement.velocityY(upward, 0.69D, 4.0D, 1L), 1.0E-12D);
-        assertEquals(-0.33D, BedrockBubbleColumnMovement.velocityY(downward, -0.29D, 4.0D, 1L), 1.0E-12D);
+        assertEquals(0.8F, BedrockBubbleColumnMovement.velocityY(upward, 0.69F, 4.0D, 1L), 1.0E-7F);
+        assertEquals(-0.33F, BedrockBubbleColumnMovement.velocityY(downward, -0.29F, 4.0D, 1L), 1.0E-7F);
     }
 
     private static BubbleColumnState state(List<BubbleColumnLayer> layers) {

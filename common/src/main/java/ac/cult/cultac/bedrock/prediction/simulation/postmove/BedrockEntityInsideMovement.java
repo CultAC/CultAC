@@ -58,7 +58,7 @@ public final class BedrockEntityInsideMovement {
                     velocity.x(),
                     BedrockBubbleColumnMovement.velocityY(
                             postMoveContext.worldState().fluidState().bubbleColumnState(),
-                            velocity.y(),
+                            (float) velocity.y(),
                             nextPosition.y(),
                             simulationTick),
                     velocity.z());

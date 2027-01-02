@@ -11,9 +11,8 @@ public final class BedrockAerialMovement {
 
     private static final double SLOW_FALLING_AIR_GRAVITY = 0.01D;
     private static final double AIR_VERTICAL_DRAG = 0.98D;
-    private static final double LEVITATION_ACCELERATION_PER_LEVEL = 0.01D;
-    private static final double LEVITATION_VERTICAL_DRAG = 0.8D;
-    private static final float GLIDE_GRAVITY = 0.08F;
+    private static final float LEVITATION_ACCELERATION_PER_LEVEL = 0.01F;
+    private static final float LEVITATION_VERTICAL_DRAG = 0.8F;
     private static final float GLIDE_LIFT_SCALE = 0.1F;
     private static final float GLIDE_PITCH_HORIZONTAL_SCALE = 0.04F;
     private static final float GLIDE_PITCH_VERTICAL_SCALE = 3.2F;
@@ -27,8 +26,8 @@ public final class BedrockAerialMovement {
 
     private BedrockAerialMovement() {}
 
-    public static double airGravity(Vec3d startingVelocity, boolean slowFalling) {
-        return slowFalling && startingVelocity.y() < 0.0D ? SLOW_FALLING_AIR_GRAVITY : AIR_GRAVITY;
+    public static double airGravity(Vec3d velocity, boolean slowFalling) {
+        return slowFalling && velocity.y() < 0.0D ? SLOW_FALLING_AIR_GRAVITY : AIR_GRAVITY;
     }
 
     public static double airDraggedVelocity(double verticalVelocity, double gravity) {
@@ -40,7 +39,7 @@ public final class BedrockAerialMovement {
     }
 
     public static double levitationVelocityBeforeVerticalDrag(double currentVelocityY, int level) {
-        return currentVelocityY * LEVITATION_VERTICAL_DRAG + LEVITATION_ACCELERATION_PER_LEVEL * level;
+        return (float) currentVelocityY * LEVITATION_VERTICAL_DRAG + LEVITATION_ACCELERATION_PER_LEVEL * level;
     }
 
     public static Vec3d glideVelocity(Vec3d currentVelocity, BedrockInputFrame frame) {
@@ -48,6 +47,13 @@ public final class BedrockAerialMovement {
     }
 
     public static Vec3d glideVelocity(Vec3d currentVelocity, BedrockInputFrame frame, boolean boost) {
+        return glideVelocity(currentVelocity, frame, boost, false);
+    }
+
+    public static Vec3d glideVelocity(
+            Vec3d currentVelocity, BedrockInputFrame frame, boolean boost, boolean slowFalling) {
+        // Unlike air travel, a glide takes the slow falling gravity while it rises too.
+        float gravity = (float) (slowFalling ? SLOW_FALLING_AIR_GRAVITY : AIR_GRAVITY);
         float pitchRadians = frame.pitch() * BedrockMath.DEGREES_TO_RADIANS;
         float viewPitchRadians = frame.pitch() * -BedrockMath.DEGREES_TO_RADIANS;
         float viewYawRadians = frame.yaw() * -BedrockMath.DEGREES_TO_RADIANS - BedrockMath.PI;
@@ -60,13 +66,13 @@ public final class BedrockAerialMovement {
         float horizontalVelocityLength = (float) Math.sqrt((float) currentVelocity.x() * (float) currentVelocity.x()
                 + (float) currentVelocity.z() * (float) currentVelocity.z());
         float viewLength = (float) Math.sqrt(viewX * viewX + viewY * viewY + viewZ * viewZ);
-        float glideFactor = Math.min(viewLength / 0.4F, 1.0F) * cosPitch * cosPitch;
+        float glideFactor = cosPitch * cosPitch * Math.min(viewLength / 0.4F, 1.0F);
 
         float velocityX = (float) currentVelocity.x();
-        float velocityY = (float) currentVelocity.y() + (glideFactor * 0.75F - 1.0F) * GLIDE_GRAVITY;
+        float velocityY = (float) currentVelocity.y() + (glideFactor * 0.75F - 1.0F) * gravity;
         float velocityZ = (float) currentVelocity.z();
         if (horizontalViewLength > 0.0F && velocityY < 0.0F) {
-            float lift = glideFactor * velocityY * -GLIDE_LIFT_SCALE;
+            float lift = velocityY * -GLIDE_LIFT_SCALE * glideFactor;
             velocityX += viewX * lift / horizontalViewLength;
             velocityY += lift;
             velocityZ += viewZ * lift / horizontalViewLength;
@@ -79,9 +85,9 @@ public final class BedrockAerialMovement {
         }
         if (horizontalViewLength > 0.0F) {
             velocityX +=
-                    (horizontalVelocityLength * viewX / horizontalViewLength - velocityX) * GLIDE_HORIZONTAL_ALIGNMENT;
+                    (viewX / horizontalViewLength * horizontalVelocityLength - velocityX) * GLIDE_HORIZONTAL_ALIGNMENT;
             velocityZ +=
-                    (horizontalVelocityLength * viewZ / horizontalViewLength - velocityZ) * GLIDE_HORIZONTAL_ALIGNMENT;
+                    (viewZ / horizontalViewLength * horizontalVelocityLength - velocityZ) * GLIDE_HORIZONTAL_ALIGNMENT;
         }
         if (boost) {
             velocityX += (viewX * 1.5F - velocityX) * 0.5F + viewX * 0.1F;
@@ -119,13 +125,13 @@ public final class BedrockAerialMovement {
         if (length == 0.0F) {
             return Vec3d.ZERO;
         }
-        float scale = (float) riptideImpulseStrength(riptideLevel) / length;
-        float impulseY = directionY * scale;
+        float strength = (float) riptideImpulseStrength(riptideLevel);
+        float impulseY = directionY / length * strength;
         if (onGround) {
             impulseY =
                     wasInWater && !headInWater ? (impulseY / 0.8F) * 0.98F : impulseY + GROUNDED_RIPTIDE_VERTICAL_BOOST;
         }
-        return new Vec3d(directionX * scale, impulseY, directionZ * scale);
+        return new Vec3d(directionX / length * strength, impulseY, directionZ / length * strength);
     }
 
     private static double riptideImpulseStrength(int riptideLevel) {

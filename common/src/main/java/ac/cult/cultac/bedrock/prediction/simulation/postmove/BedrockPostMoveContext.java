@@ -60,10 +60,6 @@ record BedrockPostMoveContext(BedrockTravelPlan plan, BedrockMoveRequest moveReq
         return plan.frame().inputIntent();
     }
 
-    Vec3d startingVelocity() {
-        return plan.frame().input().startingVelocity();
-    }
-
     double horizontalFriction() {
         return plan.horizontal().horizontalFriction();
     }
@@ -153,6 +149,7 @@ record BedrockPostMoveContext(BedrockTravelPlan plan, BedrockMoveRequest moveReq
         Vec3d velocity = BedrockBlockSurfaceMovement.applyStandingAfterMove(
                 frame.velocity(),
                 nextPosition,
+                current().isHorse(),
                 frame().sneaking(),
                 frame.flags().onGround(),
                 blockCollisionWorld(),
@@ -180,22 +177,27 @@ record BedrockPostMoveContext(BedrockTravelPlan plan, BedrockMoveRequest moveReq
         }
         boolean gravityAndVerticalDragApplies = gravityAndVerticalDragApplies(frame);
         BedrockPostMoveVerticalEffects.DragResult drag = BedrockPostMoveVerticalEffects.applyLiquidDrag(
-                this, frame.postMoveContext(), frame.velocity(), gravityAndVerticalDragApplies);
+                this,
+                frame.postMoveContext(),
+                frame.velocity(),
+                gravityAndVerticalDragApplies,
+                frame.flags().onGround());
         return frame.withVelocityAndHorizontalFriction(drag.velocity(), drag.horizontalFriction());
     }
 
     BedrockPostMoveFrame applyLevitation(BedrockPostMoveFrame frame) {
-        if (postMoveVelocityEffectsSuppressed() || !gravityAndVerticalDragApplies(frame)) {
+        // A glide move or a climb skips gravity and drag, but the client still levitates its result.
+        if (frame.standingBounceBounced() || climb().scaffolding().descendingThroughBlock()) {
             return frame;
         }
         return frame.withVelocity(
                 BedrockPostMoveVerticalEffects.applyLevitation(this, frame.postMoveContext(), frame.velocity()));
     }
 
-    double waterDragHorizontalFriction(BedrockMovementContext effectContext) {
+    double waterDragHorizontalFriction(BedrockMovementContext effectContext, boolean onGround) {
         // The vanilla water-drag system reads the ordered sprinting actor
         // flag state.
-        return BedrockTravelHorizontalControl.waterHorizontalDrag(effectContext, actorSprinting());
+        return BedrockTravelHorizontalControl.waterHorizontalDrag(effectContext, actorSprinting(), onGround);
     }
 
     BedrockPostMoveFrame applyGravity(BedrockPostMoveFrame frame) {
