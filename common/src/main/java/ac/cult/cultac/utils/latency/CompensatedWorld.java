@@ -3328,6 +3328,25 @@ public class CompensatedWorld {
         return false;
     }
 
+    /**
+     * Whether the client may miss a column around {@code box}, the deflated body: from 26.1
+     * EntityFluidInteraction#hasFluidAndLoaded then leaves the body without any fluid. Up to 1.21.11
+     * Entity#touchingUnloadedChunk asks ClientLevel#hasChunk, which answers true for every column.
+     */
+    public boolean mayMissFluidColumn(SimpleCollisionBox box) {
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_1)) return false;
+        int chunkX0 = (CultMath.floor(box.minX) - 1) >> 4, chunkX1 = CultMath.ceil(box.maxX) >> 4;
+        int chunkZ0 = (CultMath.floor(box.minZ) - 1) >> 4, chunkZ1 = CultMath.ceil(box.maxZ) >> 4;
+        int received = player.lastTransactionReceived.get();
+        for (int chunkZ = chunkZ0; chunkZ <= chunkZ1; chunkZ++) {
+            for (int chunkX = chunkX0; chunkX <= chunkX1; chunkX++) {
+                CachedChunk column = getChunk(chunkX, chunkZ);
+                if (column == null || column.getLoadedTransaction() >= received) return true;
+            }
+        }
+        return false;
+    }
+
     public int getHeight() {
         return maxHeight - minHeight;
     }

@@ -111,10 +111,17 @@ final class JavaTickFixture implements AutoCloseable {
         resetTimerBalances();
     }
 
+    /** An empty column the client answered a ping after. */
+    static void provenColumn(CultPlayer player, int chunkX, int chunkZ) {
+        int sent = player.lastTransactionSent.getAndSet(player.lastTransactionReceived.get() - 1);
+        player.compensatedWorld.ensureValidationChunkLoaded(chunkX, chunkZ);
+        player.lastTransactionSent.set(sent);
+    }
+
     /** The loaded chunks around the origin and their stone floor, as in a new ClientLevel. */
     static void floor(CultPlayer player) {
         for (int x = -1; x <= 1; x++) {
-            for (int z = -1; z <= 1; z++) player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+            for (int z = -1; z <= 1; z++) provenColumn(player, x, z);
         }
         for (int x = -8; x <= 8; x++) {
             for (int z = -8; z <= 8; z++) {
