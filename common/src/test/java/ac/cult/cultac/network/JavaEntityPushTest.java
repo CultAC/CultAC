@@ -886,6 +886,35 @@ class JavaEntityPushTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleMoveEntity turns an entity through InterpolationHandler#position: after
+     * Entity#snapTo has moved it, that is still the running target, so the new interpolation leads back there.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_9", "V_1_21_11", "V_26_1", "V_26_2"})
+    void aRotationOnlyMoveAfterASnapInterpolatesToTheRunningTarget(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.place(STANDING, Vec3.ZERO);
+            f.input(NONE);
+            Vec3 target = STANDING.add(5, 0, 3);
+            Vec3 far = STANDING.add(3, 0, 83);
+            f.addRemotePlayer(100, STANDING.add(3, 0, 3), GameMode.SURVIVAL);
+            positionSync(f, 100, target);
+            assertExact(f.tick(STANDING, true));
+
+            positionSync(f, 100, far);
+            PacketEntity entity = f.player.compensatedEntities.getEntity(100);
+            entity.onBundleFirstTransaction(true, false, 0, 0, 0, 90.0F, 0.0F, f.player);
+            entity.onSecondTransaction();
+            assertExact(f.tick(STANDING, true));
+            assertEquals(far.x + (target.x - far.x) / 3.0, entity.clientPhysicalPosition.x, 1.0E-12);
+            assertEquals(far.z + (target.z - far.z) / 3.0, entity.clientPhysicalPosition.z, 1.0E-12);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aChangedSyncBeforeTheEntityTickKeepsOnlyTheOtherPlayersPush(boolean claimExtraPush) throws Exception {

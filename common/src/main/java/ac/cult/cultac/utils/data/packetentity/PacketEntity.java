@@ -915,7 +915,7 @@ public class PacketEntity {
     /**
      * Where a packet without a position interpolates this entity: ClientPacketListener#handleMoveEntity's own target,
      * LivingEntity#lerpTargetX through 1.21.4 and InterpolationHandler#position from 1.21.9 (the running target, else
-     * the entity's position), and Entity#position from 1.21.5 through 1.21.8. On 1.21.11 and 26.2 every entity
+     * the entity's position), and Entity#position from 1.21.5 through 1.21.8. From 1.21.9 through 26.2 every entity
      * takes it: a far sync's Entity#snapTo moves the codec base without ending the interpolation, which can then
      * finish elsewhere. Other clients take it for a rider, whose codec base never follows the seat
      * Entity#positionRider gives it, until a packet moves it off its vehicle, and the codec base for an ordinary
@@ -924,7 +924,8 @@ public class PacketEntity {
     private Vec3 rotationOnlyTarget(CultPlayer player) {
         if (player.isBedrockMovement()) return desyncClientPos;
         ClientVersion version = player.getClientVersion();
-        boolean everyEntity = version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2;
+        boolean everyEntity = version.isNewerThanOrEquals(ClientVersion.V_1_21_9)
+                && version.isOlderThan(ClientVersion.V_26_3);
         if (!everyEntity && !seatedOffCodecBase && (riderInterpolation == null || !riderInterpolation.running()))
             return desyncClientPos;
         boolean keepsRunningTarget =
