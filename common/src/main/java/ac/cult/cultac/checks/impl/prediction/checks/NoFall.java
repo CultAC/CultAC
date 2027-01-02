@@ -125,7 +125,8 @@ public class NoFall implements EngineCheck {
         Vec3 shoved = ExternalMovementUncertainty.shoveAfterTravel(player, result);
         SimpleCollisionBox reported = ExternalMovementUncertainty.reportedBoxAfterTravel(player, result);
         SimpleCollisionBox travelled = reported.copy().offset(-shoved.x, -shoved.y, -shoved.z).expand(-2.0E-4);
-        return player.compensatedWorld.pistons.shovesWithoutDownwardMove(travelled, reported);
+        return player.compensatedWorld.pistons.shovesWithoutDownwardMove(
+                result.getSimulationContext().getFromActualPose(), travelled, reported);
     }
 
     /**

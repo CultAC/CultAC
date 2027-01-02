@@ -596,11 +596,12 @@ public final class CompensatedWorldPistons {
 
     /**
      * Whether this pass's PistonMovingBlockEntity#moveCollidedEntities shoves {@code box} along a direction other
-     * than down, or it or #moveStuckEntities can have left the reported {@code end} where it is, and none shoves it
-     * down: each shove is an Entity#move with MoverType.PISTON, which sets Entity#onGround from verticalCollisionBelow,
+     * than down, or it or #moveStuckEntities can have left the reported {@code end} of the move from {@code start}
+     * where it is, and none shoves it down: each shove is an Entity#move with MoverType.PISTON, which sets Entity#onGround from verticalCollisionBelow,
      * false without a downward move. Only for clients that report after block entities.
      */
-    public boolean shovesWithoutDownwardMove(SimpleCollisionBox box, SimpleCollisionBox end) {
+    public boolean shovesWithoutDownwardMove(
+            SimpleCollisionBox start, SimpleCollisionBox box, SimpleCollisionBox end) {
         if (!reportsAfterBlockEntities() || activePistons.isEmpty()) return false;
         boolean shoved = false;
         for (PistonData data : activePistons) {
@@ -610,7 +611,7 @@ public final class CompensatedWorldPistons {
                     && intersectsAny(box, data.retractingSourceFixBoxes)) {
                 return false;
             }
-            shoved |= movesHoneySideways(data) && (mayHaveCarried(data, end) || mayHaveCarriedUp(data, end));
+            shoved |= movesHoneySideways(data) && (mayHaveCarried(data, start, end) || mayHaveCarriedUp(data, start, end));
             for (SimpleCollisionBox area : collectCurrentMovingPistonMovementBoxes(data.getMovingPositions())) {
                 boolean reached = box.isIntersected(area);
                 if (reached && direction == Direction.DOWN) return false;
@@ -631,7 +632,7 @@ public final class CompensatedWorldPistons {
      * block carries the player too, or fixEntityWithinPistonBase follows. Only for clients that report after block
      * entities.
      */
-    public Shove shoveAfterTravel(SimpleCollisionBox box, boolean onGround) {
+    public Shove shoveAfterTravel(SimpleCollisionBox box, Vec3 travel, boolean onGround) {
         if (!reportsAfterBlockEntities() || activePistons.isEmpty()) return null;
         MovingPistonState shover = null;
         double movement = 0.0D;
@@ -660,7 +661,7 @@ public final class CompensatedWorldPistons {
         MovingPistonState carrier = null;
         if (onGround) {
             for (PistonData data : activePistons) {
-                MovingPistonState honey = movesHoneySideways(data) ? carrier(data, box) : null;
+                MovingPistonState honey = movesHoneySideways(data) ? carrier(data, box, travel) : null;
                 if (honey == null) continue;
                 if (shover != null || carried != null && carried != data.getMovementDirection()) return null;
                 carried = data.getMovementDirection();
@@ -1002,7 +1003,8 @@ public final class CompensatedWorldPistons {
     /** PistonMovingBlockEntity#moveStuckEntities for a client that reports before block entities. */
     private boolean carriesReportedStart(PistonData data) {
         if (!player.onGround || !movesHoneySideways(data)) return false;
-        return carries(data, localPlayerPass().box);
+        ShovePass pass = localPlayerPass();
+        return carrier(data, pass.box, pass.support) != null;
     }
 
     /**
@@ -1011,15 +1013,16 @@ public final class CompensatedWorldPistons {
      */
     private boolean carriesTravelled(PistonData data, SimpleCollisionBox travelled, SimpleCollisionBox reportedEnd) {
         if (!movesHoneySideways(data)) return false;
-        if (reportedEnd == null) return carries(data, travelled);
+        if (reportedEnd == null) return carrier(data, travelled, Vec3.ZERO) != null;
         // A travel that ends higher than it stood left the ground.
         boolean lands = reportedEnd.minY <= travelled.minY + SimpleCollisionBox.COLLISION_EPSILON;
-        return lands && standsOnBlock(travelled) && mayHaveCarried(data, reportedEnd)
-                || mayHaveCarriedUp(data, reportedEnd);
+        return (lands && standsOnBlock(travelled) || standsOnBlock(beforeCarry(data, reportedEnd)))
+                        && mayHaveCarried(data, travelled, reportedEnd)
+                || mayHaveCarriedUp(data, travelled, reportedEnd);
     }
 
-    private boolean mayHaveCarried(PistonData data, SimpleCollisionBox reportedEnd) {
-        return carries(data, beforeCarry(data, reportedEnd)) || carries(data, reportedEnd);
+    private boolean mayHaveCarried(PistonData data, SimpleCollisionBox start, SimpleCollisionBox reportedEnd) {
+        return carries(data, start, beforeCarry(data, reportedEnd)) || carries(data, start, reportedEnd);
     }
 
     private static SimpleCollisionBox beforeCarry(PistonData data, SimpleCollisionBox reportedEnd) {
@@ -1028,13 +1031,22 @@ public final class CompensatedWorldPistons {
         return reportedEnd.copy().offset(direction.getStepX() * step, 0.0D, direction.getStepZ() * step);
     }
 
-    /** Whether a full carry of a travel that ended on the honey may end at {@code reportedEnd}, there or a step up. */
-    private boolean mayHaveCarriedUp(PistonData data, SimpleCollisionBox reportedEnd) {
+    /**
+     * Whether a full carry may have stepped a travel from {@code start} up to {@code reportedEnd}: one that ended on
+     * the honey, or landed on it and left its edge.
+     */
+    private boolean mayHaveCarriedUp(PistonData data, SimpleCollisionBox start, SimpleCollisionBox reportedEnd) {
         if (!standsOnBlock(reportedEnd)) return false;
         SimpleCollisionBox before = beforeCarry(data, reportedEnd);
         double step = player.getMaxUpStep();
         double fall = Collisions.collide(player, before, 0.0D, -step, 0.0D, false).y;
-        return fall > -step && carries(data, before.offset(0.0D, fall, 0.0D));
+        if (fall > -step && carries(data, start, before.copy().offset(0.0D, fall, 0.0D))) return true;
+        double landing = Collisions.collide(player, start, 0.0D, -step, 0.0D, false).y;
+        double rise = reportedEnd.minY - (start.minY + landing);
+        return landing > -step
+                && rise >= 0.0D
+                && rise <= step
+                && carries(data, start, before.offset(0.0D, -rise, 0.0D));
     }
 
     private boolean standsOnBlock(SimpleCollisionBox box) {
@@ -1052,16 +1064,23 @@ public final class CompensatedWorldPistons {
         return false;
     }
 
-    private boolean carries(PistonData data, SimpleCollisionBox box) {
-        return carrier(data, box) != null;
+    private boolean carries(PistonData data, SimpleCollisionBox start, SimpleCollisionBox end) {
+        return carrier(data, end, new Vec3(end.minX - start.minX, 0.0D, end.minZ - start.minZ)) != null;
     }
 
-    private MovingPistonState carrier(PistonData data, SimpleCollisionBox box) {
+    /** The honey block that carries a player whose grounded {@code travel} ended at {@code box}. */
+    private MovingPistonState carrier(PistonData data, SimpleCollisionBox box, Vec3 travel) {
+        return carrier(
+                data,
+                box,
+                player.checkManager
+                        .getSimulationProcessor()
+                        .mainSupportingBlockAfter(box, travel, true)
+                        .getBlockPos());
+    }
+
+    private MovingPistonState carrier(PistonData data, SimpleCollisionBox box, BlockPos support) {
         Vec3 position = new Vec3((box.minX + box.maxX) / 2.0D, box.minY, (box.minZ + box.maxZ) / 2.0D);
-        BlockPos support = player.checkManager
-                .getSimulationProcessor()
-                .mainSupportingBlockAfter(box, Vec3.ZERO, true)
-                .getBlockPos();
         for (BlockPos pos : data.getMovingPositions()) {
             MovingPistonState state = movingPistonStates.get(pos.asLong());
             if (state != null

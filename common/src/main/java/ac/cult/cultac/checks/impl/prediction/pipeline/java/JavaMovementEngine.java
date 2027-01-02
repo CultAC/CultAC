@@ -180,12 +180,13 @@ public final class JavaMovementEngine implements MovementEngine {
                 delta.y,
                 delta.z,
                 context.getLastOnGround().determineOptimistically());
-        Vec3 end = context.getStart().add(Collisions.appliedMove(delta, travel));
+        Vec3 applied = Collisions.appliedMove(delta, travel);
+        Vec3 end = context.getStart().add(applied);
         Pose pose = player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z);
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                 end.x, end.y, end.z, pose.width * context.getScale(), pose.height * context.getScale());
         CompensatedWorldPistons.Shove shove = player.compensatedWorld.pistons.shoveAfterTravel(
-                box, delta.y < 0.0D && delta.y != travel.y);
+                box, applied, delta.y < 0.0D && delta.y != travel.y);
         return shove != null && end.add(shove.movement()).distanceToSqr(context.getEnd()) < EXACT_END * EXACT_END
                 ? shove
                 : null;
