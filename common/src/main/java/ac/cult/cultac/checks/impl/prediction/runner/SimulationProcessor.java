@@ -1887,6 +1887,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private void updatePoseAfterTravel(PredictionResult result, Pose heldPoseOutOfSwim) {
+        // A rider's pose follows its own tick at its seat, which recordRideTick runs.
+        if (!this.player.isBedrockMovement() && this.player.inVehicle()) {
+            this.player.refreshPlayerPose(this.player.pose);
+            this.player.swimState.onPoseUpdated(null);
+            return;
+        }
         // Player#updatePlayerPose tests the same ClientLevel the player just moved in. A correction can put the
         // player below a placement whose acknowledgement has not yet removed it from that level.
         boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
@@ -2131,7 +2137,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */
     public void beginRide() {
         this.startingVelsBeforeRide = new HashSet<>(this.validPlayerStartingVels);
-        // Entity#startRiding sets the standing pose before the first passenger tick.
+        this.standForRide();
+    }
+
+    /**
+     * Entity#startRiding sets the standing pose, which the next passenger tick replaces. Every passenger list runs it
+     * again for the riders it names.
+     */
+    public void standForRide() {
         this.player.refreshPlayerPose(Pose.STANDING);
         this.player.swimState.onPoseUpdated(null);
     }

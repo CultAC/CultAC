@@ -1852,11 +1852,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             } else if (mountsLocalPlayer) {
                 player.horseMountLook.clear();
             }
-            if (mountsLocalPlayer
-                    && mounted != null
-                    && !player.isBedrockMovement()
-                    && !player.compensatedEntities.getSelf().inVehicle()) {
-                player.checkManager.getSimulationProcessor().beginRide();
+            if (mountsLocalPlayer && mounted != null && !player.isBedrockMovement()) {
+                var simulation = player.checkManager.getSimulationProcessor();
+                if (!player.compensatedEntities.getSelf().inVehicle()) simulation.beginRide();
+                else if (!player.compensatedEntities.ridesIndirectly(mounted, player.compensatedEntities.getSelf()))
+                    simulation.standForRide();
             }
             player.compensatedEntities.vehicles.applyVehiclePassengers(vehicleId, passengers);
             if (mountsLocalPlayer) {
