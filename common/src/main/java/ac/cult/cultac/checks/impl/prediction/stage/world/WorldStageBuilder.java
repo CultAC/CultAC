@@ -1023,8 +1023,7 @@ public class WorldStageBuilder {
 
     /** {@link PacketEntity#ridesFirstTickFromItsMount} this tick, for the client versions whose order was read. */
     private static boolean pushesFromWhereItMounted(CultPlayer player, PacketEntity rider) {
-        ClientVersion version = player.getClientVersion();
-        return (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_2))
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_9)
                 && rider.ridesFirstTickFromItsMount(player.packetStateData.acceptedClientTick);
     }
 

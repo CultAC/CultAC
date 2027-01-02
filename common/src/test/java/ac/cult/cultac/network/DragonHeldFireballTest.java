@@ -118,7 +118,7 @@ class DragonHeldFireballTest {
         """);
 
     static Stream<ProtocolVersion> clients() {
-        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3);
+        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_1, ProtocolVersion.V26_2, ProtocolVersion.V26_3);
     }
 
     static Stream<String> dives() {

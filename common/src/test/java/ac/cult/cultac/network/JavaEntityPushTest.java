@@ -532,9 +532,13 @@ class JavaEntityPushTest {
      * Entity#rideTick runs LivingEntity#tick before Entity#positionRider seats the rider, and Entity#startRiding moves
      * nothing: on its first ride tick a rider pushes from where it was when the set_passengers mounted it.
      */
-    @Test
-    void aRiderPushesFromWhereItMountedOnItsFirstRideTick() throws Exception {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_9", "V_26_1", "V_26_3"})
+    void aRiderPushesFromWhereItMountedOnItsFirstRideTick(ClientVersion version) throws Exception {
         try (var f = mountedOnASpawnedPlayer()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
             f.tickEnd();
             PredictionResult pushed = f.tick(STANDING.add(SPAWNED_PUSH_X, 0, SPAWNED_PUSH_Z), true);
             assertFalse(pushed.hasFlag(InputKeys.class), describe(pushed));

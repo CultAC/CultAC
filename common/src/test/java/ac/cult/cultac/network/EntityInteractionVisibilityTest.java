@@ -76,6 +76,10 @@ class EntityInteractionVisibilityTest {
         return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL);
     }
 
+    static Stream<ProtocolVersion> clientsWith26_1() {
+        return Stream.concat(Stream.of(ProtocolVersion.V26_1), clients());
+    }
+
     static Stream<Arguments> targets() {
         return clients()
                 .flatMap(version -> Stream.of(
@@ -779,7 +783,7 @@ class EntityInteractionVisibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("clients")
+    @MethodSource("clientsWith26_1")
     void aDeflectedWindChargeAcceleratesByItsProjectilePowerEachClientTick(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             // Another player's wind charge, 990 and 8985 nearer the origin, struck twice on its way up. Each strike
@@ -832,7 +836,7 @@ class EntityInteractionVisibilityTest {
     }
 
     @ParameterizedTest
-    @MethodSource("clients")
+    @MethodSource("clientsWith26_1")
     void aShulkerBulletMovesAlongItsDeltaMovementEachClientTick(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             // A shulker's bullet, 70 and -92 nearer the origin. Two client ticks after its last server position, 3.88
@@ -860,22 +864,16 @@ class EntityInteractionVisibilityTest {
     }
 
     @Test
-    void clientsBefore1_21_11And26_1ClientsKeepAShulkerBulletAtItsServerPosition() throws Exception {
+    void clientsBefore1_21_9KeepAShulkerBulletAtItsServerPosition() throws Exception {
         try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
             setup.spawn(42, "minecraft:shulker_bullet", new Vec3d(.5, 65.5, 1), new Vec3d(0, 0, .5));
             var bullet = setup.player.compensatedEntities.getEntity(42);
             JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_5);
             for (int tick = 0; tick < 2; tick++) setup.clientTick();
             assertEquals(1, bullet.clientPhysicalPosition.z, 1.0E-9);
-            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_9);
             for (int tick = 0; tick < 2; tick++) setup.clientTick();
             assertEquals(2, bullet.clientPhysicalPosition.z, 1.0E-9);
-            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_1);
-            for (int tick = 0; tick < 2; tick++) setup.clientTick();
-            assertEquals(2, bullet.clientPhysicalPosition.z, 1.0E-9);
-            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_2);
-            for (int tick = 0; tick < 2; tick++) setup.clientTick();
-            assertEquals(3, bullet.clientPhysicalPosition.z, 1.0E-9);
         }
     }
 

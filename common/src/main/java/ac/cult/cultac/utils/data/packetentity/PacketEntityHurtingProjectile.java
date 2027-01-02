@@ -334,11 +334,11 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
 
     /**
      * {@code Level#getEntities} adds every {@code ClientLevel#dragonParts} entry that meets the box, and
-     * {@code Projectile#canHitEntity} admits it whoever the owner is, since a part rides nothing: the 1.21.11, 26.2
-     * and 26.3 clients.
+     * {@code Projectile#canHitEntity} admits it whoever the owner is, since a part rides nothing: the 1.21.11
+     * through 26.3 clients.
      */
     private static boolean stopsAtDragonParts(ClientVersion version) {
-        return version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2 || version == ClientVersion.V_26_3;
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThan(ClientVersion.V_26_4);
     }
 
     @Override

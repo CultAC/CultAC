@@ -1024,8 +1024,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onProjectilePower(
             PacketSendEvent<ClientboundProjectilePower> event, CultPlayer player, ClientboundProjectilePower packet) {
         if (player.isBedrockMovement()) return;
-        ClientVersion version = player.getClientVersion();
-        if (version != ClientVersion.V_1_21_11 && version.isOlderThan(ClientVersion.V_26_2)) return;
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) return;
         int entityId = packet.entityId();
         double accelerationPower = packet.accelerationPower();
         whenHandled(event, entityProof(), () -> {
