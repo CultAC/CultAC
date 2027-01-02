@@ -235,6 +235,12 @@ public class WorldStageBuilder {
             climbingAtStart = DesyncStatus.FALSE;
             climbing = DesyncStatus.FALSE;
         }
+        // Player#onClimbable is false in flight. LivingEntity#handleRelativeFrictionAndCalculateMovement climbs out of
+        // powder snow without asking it.
+        if (player.isFlying && simulationContext.getVehicle() == null && !player.isBedrockMovement()) {
+            climbingAtStart = DesyncStatus.FALSE;
+            if (climbing == DesyncStatus.TRUE) climbing = DesyncStatus.FALSE;
+        }
 
         MainSupportingBlockData mainSupportingBlockData = findMainSupportingBlockPos(
                 player,
