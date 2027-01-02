@@ -19,20 +19,24 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMountScreenOpen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -157,6 +161,32 @@ class SaddleControlSwitchTest {
         }
     }
 
+    /**
+     * LocalPlayer#aiStep charges only a mount the rider controls, so a key held before the saddle releases 0. The jump's
+     * travel is hidden while ServerboundMoveVehiclePacket#fromEntity names the target of the path.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_4"})
+    void aJumpReleasedInTheFirstSteeredTickLiftsTheMountOnItsPath(ClientVersion client) throws Exception {
+        try (var f = ridden(new JavaTickFixture(ProtocolVersion.MODEL, client), "minecraft:donkey", true)) {
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            f.rideTick();
+            motion(f, new Vec3(0, -0.08, 0));
+            move(f, STEP);
+            saddle(f);
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, 0);
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            Vec3 target = START.add(PATH, 0, 0);
+            assertHiddenTick(f, target, true, "release");
+            assertHiddenTick(f, target, false, "jump");
+            double jump = ((PacketEntityHorse) f.player.compensatedEntities.getEntity(DONKEY)).jumpStrength * 0.4F;
+            double rise = (jump - 0.08) * 0.98F;
+            assertExactTick(f, target.add(0, jump + rise, 0), false, "off the path");
+        }
+    }
+
     /** A rejected click is undone by the server's set_slot, which empties the client's saddle again. */
     @Test
     void aSaddleClickTheServerRejectsHandsControlBackAtItsCorrection() throws Exception {
@@ -235,8 +265,19 @@ class SaddleControlSwitchTest {
         assertExactTick(f, new Vec3(START.x + PATH, START.y, z), true, "tick 4");
     }
 
+    /** {@link #assertExactTick} for a move that names the target of the path in place of the root's own travel. */
+    private static void assertHiddenTick(JavaTickFixture f, Vec3 target, boolean onGround, String tick) {
+        PredictionResult result = controlledTick(f, target, onGround, tick);
+        assertFalse(result.hasFlag(VehicleOffset.class), tick + ": " + describe(result));
+    }
+
     /** A controlled tick: the rider's Rot, then the root's MoveVehicle at {@code to} with its own on-ground bit. */
     private static void assertExactTick(JavaTickFixture f, Vec3 to, boolean onGround, String tick) {
+        PredictionResult result = controlledTick(f, to, onGround, tick);
+        assertTrue(exact(result), tick + ": " + describe(result));
+    }
+
+    private static PredictionResult controlledTick(JavaTickFixture f, Vec3 to, boolean onGround, String tick) {
         assertTrue(controls(f), tick);
         PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         var rot = new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, true, false, false, true);
@@ -245,7 +286,7 @@ class SaddleControlSwitchTest {
         f.tickEnd();
         PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertNotSame(before, result, tick + " committed no prediction");
-        assertTrue(exact(result), tick + ": " + describe(result));
+        return result;
     }
 
     @Test
@@ -482,7 +523,10 @@ class SaddleControlSwitchTest {
 
     /** An unsaddled {@code type} under the rider, mounted through set_passengers, after a second of passive riding. */
     private static JavaTickFixture ridden(String type, boolean tamed) throws Exception {
-        var f = new JavaTickFixture();
+        return ridden(new JavaTickFixture(), type, tamed);
+    }
+
+    private static JavaTickFixture ridden(JavaTickFixture f, String type, boolean tamed) throws Exception {
         f.place(START.add(0, 1, 0), Vec3.ZERO);
         send(
                 f,
@@ -500,6 +544,14 @@ class SaddleControlSwitchTest {
         // A second of passive riding, past the vehicle switch window the mount opens.
         for (int tick = 0; tick < 20; tick++) f.rideTick();
         return f;
+    }
+
+    private static void motion(JavaTickFixture f, Vec3 velocity) {
+        var motion = new ClientboundEntityMotion(DONKEY, new Vec3d(velocity.x, velocity.y, velocity.z));
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_MOTION, motion, false);
+        f.player.packetEntityReplication.onSetEntityMotion(event, f.player, motion);
+        event.tasksAfter().forEach(Runnable::run);
     }
 
     private static void move(JavaTickFixture f, short x) {

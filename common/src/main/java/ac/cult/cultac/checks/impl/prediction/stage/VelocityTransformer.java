@@ -912,6 +912,16 @@ public class VelocityTransformer {
             outputs.addAll(applyPossibleJumpStates(player, vectorData));
         }
 
+        // AbstractHorse#tickRidden takes the jump in every tick it starts on the ground. A move that names the target of
+        // the root's path hides the travel, so its report cannot tell whether the root jumped.
+        if (canHorseJump
+                && outputs.size() > velocities.size()
+                && simulationContext.getLastOnGround().determinePessimistically()
+                && player.compensatedEntities.vehicles.reportsHandOverTarget(
+                        simulationContext.getVehicle(), simulationContext.getEnd())) {
+            outputs.subList(0, velocities.size()).clear();
+        }
+
         return outputs;
     }
 
