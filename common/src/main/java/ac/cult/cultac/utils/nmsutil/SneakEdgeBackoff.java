@@ -81,6 +81,7 @@ public final class SneakEdgeBackoff {
     private static final int OUT_OF_WATER = 2;
     private static final boolean[] IN_WATER_ONLY = {true};
     private static final boolean[] DRY_ONLY = {false};
+    private static final int MAX_OPEN_WATER_CARRIES = 4;
     private static final boolean[] EITHER_WATER = {true, false};
 
     /**
@@ -224,10 +225,16 @@ public final class SneakEdgeBackoff {
      * states outnumber the larger of two and this tick's starts by at most that one.
      */
     static Carry addDeltaMovements(
-            PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean exactStart, boolean dryCurrent) {
+            PredictionResult result,
+            PredictionResult lastPrediction,
+            Vec3 accepted,
+            Set<Vec3> out,
+            boolean exactStart,
+            boolean dryCurrent) {
         // Every reality of a result belongs to the result's player.
         CultPlayer player = result.getPlayer();
         result.setSneakEdgeInWater(null);
+        result.setSneakEdgeOpenWater(null);
         if (player == null || !appliesTo(player)) return Carry.UNKNOWN;
         int[] counts = new int[5];
         int own = addDeltaMovement(result, accepted, out, dryCurrent);
@@ -285,6 +292,7 @@ public final class SneakEdgeBackoff {
         // Each carry turns into a next-tick velocity by its own water state's travel friction alone.
         if (water == (IN_WATER | OUT_OF_WATER)) {
             out.clear();
+            addOpenWaterCarries(result, lastPrediction, accepted, out, exactStart, dryCurrent);
             return Carry.UNKNOWN;
         }
         boolean others = counts[WHOLE] > 0 || counts[UNKNOWN] > 0;
@@ -294,7 +302,74 @@ public final class SneakEdgeBackoff {
             }
             return others || counts[CARRIED_OR_WHOLE] > 0 ? Carry.PARTIAL : Carry.EVERY;
         }
-        return counts[UNKNOWN] == 0 ? Carry.NOTHING_HIDDEN : Carry.UNKNOWN;
+        if (counts[UNKNOWN] == 0) return Carry.NOTHING_HIDDEN;
+        addOpenWaterCarries(result, lastPrediction, accepted, out, exactStart, dryCurrent);
+        return Carry.UNKNOWN;
+    }
+
+    /**
+     * The carries of a client that may be in water or out of it, each with the travel friction of its own state, and
+     * the next tick's starting velocities they become.
+     */
+    public record OpenWaterCarries(Set<Vec3> wet, Set<Vec3> dry, Set<Vec3> wetStarts, Set<Vec3> dryStarts) {
+        Set<Vec3> nextStarts(boolean inWater) {
+            return inWater ? wetStarts : dryStarts;
+        }
+
+        public boolean starts(Vec3 velocity) {
+            return wetStarts.contains(velocity) || dryStarts.contains(velocity);
+        }
+    }
+
+    /**
+     * Adds the carry in water and the carry out of it beside the candidates a hidden carry leaves open. A start that
+     * the last tick carried in one of the two states stays in it.
+     */
+    private static void addOpenWaterCarries(
+            PredictionResult result,
+            PredictionResult lastPrediction,
+            Vec3 accepted,
+            Set<Vec3> out,
+            boolean exactStart,
+            boolean dryCurrent) {
+        SimulationContext context = result.getSimulationContext();
+        if (dryCurrent || context == null || context.getWorldData().getInWater() != DesyncStatus.UNKNOWN) return;
+        OpenWaterCarries last = lastPrediction == null ? null : lastPrediction.getSneakEdgeOpenWater();
+        Set<Vec3> wet = openWaterCarries(IN_WATER_ONLY, result, last, accepted, exactStart);
+        Set<Vec3> dry = openWaterCarries(DRY_ONLY, result, last, accepted, exactStart);
+        if (wet.isEmpty() && dry.isEmpty()) return;
+        result.setSneakEdgeOpenWater(new OpenWaterCarries(wet, dry, new HashSet<>(2), new HashSet<>(2)));
+        out.addAll(wet);
+        out.addAll(dry);
+    }
+
+    private static Set<Vec3> openWaterCarries(
+            boolean[] water, PredictionResult result, OpenWaterCarries last, Vec3 accepted, boolean exactStart) {
+        Set<Vec3> lastStarts = last == null ? null : last.nextStarts(water[0]);
+        Set<Vec3> carries = new HashSet<>(4);
+        addOpenWaterCarry(water, result, lastStarts, accepted, carries);
+        List<PredictionResult> realities = result.getRealities();
+        int minAttackSlows = result.getSimulationContext().getMinAttackSlow();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            if (carries.size() >= MAX_OPEN_WATER_CARRIES) break;
+            PredictionResult reality = realities.get(i);
+            if (reality == result || reality.getFlagSeverity() != 0.0) continue;
+            if (exactStart && reality.getInitialStartingVel().isTickSkip()) continue;
+            if (reality.getInitialStartingVel().getAttackSlows() < minAttackSlows) continue;
+            addOpenWaterCarry(water, reality, lastStarts, accepted, carries);
+        }
+        return carries;
+    }
+
+    private static void addOpenWaterCarry(
+            boolean[] water, PredictionResult result, Set<Vec3> lastStarts, Vec3 accepted, Set<Vec3> carries) {
+        CultPlayer player = result.getPlayer();
+        SimulationContext context = result.getSimulationContext();
+        if (context.usesFallFlyingMovement()
+                || !appliesTo(player, result, context)
+                || lastStarts != null
+                        && !lastStarts.contains(result.getInitialStartingVel().carriedStart())) return;
+        addDeltaMovement(player, result, context, accepted, false, false, water, carries);
     }
 
     private static int addDeltaMovement(PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean dryCurrent) {
@@ -306,7 +381,7 @@ public final class SneakEdgeBackoff {
         }
         if (!appliesTo(player, result, context)) return UNKNOWN;
 
-        return addDeltaMovement(player, result, context, accepted, dryCurrent, false, out);
+        return addDeltaMovement(player, result, context, accepted, dryCurrent, false, waterStates(context), out);
     }
 
     /**
@@ -318,7 +393,7 @@ public final class SneakEdgeBackoff {
         SimulationContext context = result.getSimulationContext();
         if (context.usesFallFlyingMovement() || context.isLastSneaking() || !context.isSneaking()) return;
         Set<Vec3> early = new HashSet<>(2);
-        int outcome = addDeltaMovement(result.getPlayer(), result, context, accepted, dryCurrent, true, early);
+        int outcome = addDeltaMovement(result.getPlayer(), result, context, accepted, dryCurrent, true, waterStates(context), early);
         // Each carry turns into a next-tick velocity by its own water state's travel friction alone.
         if (outcome >>> STATE_SHIFT == water) out.addAll(early);
     }
@@ -505,6 +580,7 @@ public final class SneakEdgeBackoff {
             Vec3 accepted,
             boolean dryCurrent,
             boolean slowsAtPress,
+            boolean[] waterStates,
             Set<Vec3> out) {
         ClientItemUseState.Snapshot use = context.getItemUse();
         Vec3 found = null;
@@ -513,7 +589,7 @@ public final class SneakEdgeBackoff {
         boolean tried = false;
         boolean elsewhere = true;
         int reproduced = 0;
-        for (boolean inWater : waterStates(context)) {
+        for (boolean inWater : waterStates) {
             float[] speeds = speeds(player, result.getInitialStartingVel(), context, inWater);
             float movingSlowlyFactor = slowsAtPress
                     ? (float) player.compensatedEntities.getSelf().sneakingSpeed.value()

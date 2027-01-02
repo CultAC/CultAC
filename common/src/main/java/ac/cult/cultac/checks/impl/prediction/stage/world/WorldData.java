@@ -132,6 +132,12 @@ public class WorldData implements DebugText.Recordable {
      */
     boolean swimMayHaveEnded;
 
+    /**
+     * Ticks since the last one that may have ended the swim in which a client out of it samples a dry eye: 1 after the
+     * first, 2 once LocalPlayer#aiStep has read that eye in water and so stopped its sprint.
+     */
+    int dryTicksOutOfSwim;
+
     /** Entity#isInWater where this tick's riptide release found a swimming player; null without such a release. */
     DesyncStatus waterAtRelease;
 
@@ -208,6 +214,7 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", underwater=").append(underwater);
         sb.append(", swimming=").append(swimming);
         sb.append(", swimMayHaveEnded=").append(swimMayHaveEnded);
+        sb.append(", dryTicksOutOfSwim=").append(dryTicksOutOfSwim);
         sb.append(", waterAtRelease=").append(waterAtRelease);
         sb.append(", vehicleInWater=").append(vehicleInWater);
         sb.append(", spinAttackTarget=").append(spinAttackTarget);
@@ -268,6 +275,7 @@ public class WorldData implements DebugText.Recordable {
                 underwater,
                 swimming,
                 swimMayHaveEnded,
+                dryTicksOutOfSwim,
                 waterAtRelease,
                 vehicleInWater,
                 spinAttackTarget,

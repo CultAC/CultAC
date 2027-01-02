@@ -25,6 +25,9 @@ import java.util.function.Supplier;
 /** One selection lifecycle: Minecraft#pick precedes every action in handleKeybinds. */
 public final class ClientVisibilityProcessor extends CultProcessor
         implements CheckListener, ClientTickEndListener, RejectedTickListener {
+    // The view vector's float steps over the length of a pick ray.
+    private static final double EDGE_LOOK_ERROR = 1.0E-5;
+
     private final ClientVisibility visibility;
     private boolean positionReported;
     private boolean movedThisTick;
@@ -86,6 +89,34 @@ public final class ClientVisibilityProcessor extends CultProcessor
     public boolean blockFaceHidden(BlockPos position, Direction face) {
         if (untrackedCamera() || player.compensatedWorld.lacksColumn(position)) return false;
         return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
+    }
+
+    /** Whether an eye sees of the hidden {@code face} only the strip a look right at one of its edges selects. */
+    public boolean edgeVisible(BlockPos position, Direction face) {
+        return !hidden(() -> !visibility.edgeVisible(position, face, positionError()));
+    }
+
+    /** Whether a look of this tick from an eye meets {@code face} right at one of its edges. */
+    public boolean looksAtEdge(BlockPos position, Direction face) {
+        double error = EDGE_LOOK_ERROR + positionError();
+        double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
+        float[][] looks = {
+            {player.xRot, player.yRot}, {player.lastTickXRot, player.yRot}, {player.lastTickXRot, player.lastTickYRot}
+        };
+        for (SimpleCollisionBox box : outlineBoxes(position)) {
+            for (SimpleCollisionBox rim : ClientVisibility.rims(ClientVisibility.faceEnvelope(box, face))) {
+                SimpleCollisionBox strip = rim.copy().expand(error);
+                for (double height : player.getPossibleEyeHeights()) {
+                    for (float[] look : looks) {
+                        Ray ray = new Ray(player, player.x, player.y + height, player.z, look[0], look[1]);
+                        if (ReachUtils.calculateIntercept(strip, ray.getOrigin(), ray.getPointAtDistance(range))
+                                        .first()
+                                != null) return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** The outline at {@code position}, with that of the block a client that refused its last placement there holds. */

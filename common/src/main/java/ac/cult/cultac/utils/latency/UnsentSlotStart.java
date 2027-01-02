@@ -46,6 +46,8 @@ public final class UnsentSlotStart {
     private final CultPlayer player;
     private @Nullable Pending pending;
     private @Nullable ServerboundPlayerAction replacing;
+    /** The item the last START was sent with. */
+    private @Nullable SimItemStack lastItem;
 
     private static final class Pending {
         final BlockPos position;
@@ -104,6 +106,7 @@ public final class UnsentSlotStart {
         pending = null;
         if (player.isBedrockMovement() || !sendsSlotAfterStart(player.getClientVersion())) return;
         BlockPos position = start.position();
+        lastItem = player.getInventory().getHeldItem();
         pending = new Pending(
                 position,
                 player.compensatedWorld.clientLevelStateAt(position),
@@ -167,8 +170,8 @@ public final class UnsentSlotStart {
     /**
      * MultiPlayerGameMode#startDestroyBlock aborts the old target with the new face before sending START. An
      * instant break does not overwrite isDestroying or destroyBlockPos. Minecraft#startAttack swings, then
-     * continueAttack(false) stops the old dig with a DOWN abort. Keep this START for the next slot and block
-     * use only. A plain START, swing and release followed by a scroll cannot show such a break.
+     * continueAttack(false) stops the old dig with a DOWN abort. Keep this START for the next slot and the
+     * next use or dig of another block. A plain START, swing and release followed by a scroll cannot show such a break.
      */
     private boolean continuesReplacement(ServerboundPlayerAction old, Object packet) {
         if (pending == null
@@ -207,10 +210,15 @@ public final class UnsentSlotStart {
                 && action != PlayerAction.STOP_DESTROY_BLOCK
                 && action != PlayerAction.ABORT_DESTROY_BLOCK) return;
         Pending start = pending;
-        if (start == null) return;
+        if (start == null) {
+            if (action == PlayerAction.ABORT_DESTROY_BLOCK
+                    && lastItem != null
+                    && ItemUtil.isSameItemSameTags(lastItem, player.getInventory().getHeldItem())) replacing = dig;
+            return;
+        }
         pending = null;
         release(start);
-        if (start.stoppedOldDig) return;
+        if (start.stoppedOldDig && action != PlayerAction.START_DESTROY_BLOCK) return;
         if (action == PlayerAction.ABORT_DESTROY_BLOCK
                 && start.tickEnds > 0
                 && start.carried == null
@@ -312,5 +320,6 @@ public final class UnsentSlotStart {
     public void clear() {
         replacing = null;
         pending = null;
+        lastItem = null;
     }
 }

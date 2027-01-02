@@ -43,6 +43,8 @@ public final class PalettedSection {
     // Host-owned threads outlive a runtime generation, so their map holds only host-loaded types.
     private static final FastThreadLocal<WeakReference<byte[]>> WORD_BYTES = new FastThreadLocal<>();
     private static final FastThreadLocal<WeakReference<long[]>> CODE_WEIGHTS = new FastThreadLocal<>();
+    private static final FastThreadLocal<WeakReference<long[]>> PLAIN_WORDS = new FastThreadLocal<>();
+    private static final FastThreadLocal<WeakReference<byte[]>> CODES = new FastThreadLocal<>();
     private static final int SCRATCH_BYTES = 1024 * Long.BYTES;
     private static final int SCRATCH_CODES = 1 << 8;
     static final int MATCHED = -2;
@@ -57,11 +59,19 @@ public final class PalettedSection {
         }
     }
 
-    private final int size, minimumBits, maximumLocalBits;
-    private int registrySize, bits, paletteSize;
+    private final short size;
+    private final byte minimumBits, maximumLocalBits;
+    private byte bits;
+    private int registrySize, paletteSize;
     private int[] palette;
     private Int2IntOpenHashMap indices;
     private long[] words;
+    /**
+     * Whether {@link #words} are {@link PackedCells}, which nothing writes, and {@link #palette} ends with its last
+     * entry: {@link #ownStorage} unpacks both.
+     */
+    private boolean packed;
+
     private boolean sharedStorage;
     private boolean sharedByPool;
     private boolean canonical;
@@ -71,7 +81,7 @@ public final class PalettedSection {
     private boolean stored;
 
     private PalettedSection(int size, int minimumBits, int maximumLocalBits, int registrySize, int initial) {
-        this(size, minimumBits, maximumLocalBits, registrySize, 0, new int[] {initial}, 1, NO_WORDS);
+        this(size, minimumBits, maximumLocalBits, registrySize, 0, new int[] {initial}, 1, NO_WORDS, false);
     }
 
     private PalettedSection(
@@ -82,15 +92,17 @@ public final class PalettedSection {
             int bits,
             int[] palette,
             int paletteSize,
-            long[] words) {
-        this.size = size;
-        this.minimumBits = minimumBits;
-        this.maximumLocalBits = maximumLocalBits;
+            long[] words,
+            boolean packed) {
+        this.size = (short) size;
+        this.minimumBits = (byte) minimumBits;
+        this.maximumLocalBits = (byte) maximumLocalBits;
         this.registrySize = registrySize;
-        this.bits = bits;
+        this.bits = (byte) bits;
         this.palette = palette;
         this.paletteSize = paletteSize;
         this.words = words;
+        this.packed = packed;
     }
 
     public static PalettedSection blocks() {
@@ -399,7 +411,13 @@ public final class PalettedSection {
         long fingerprint = effectiveMapper == null
                 ? SectionStore.NOT_STORED
                 : SectionStore.biomeFingerprint(
-                        input, size, maximumLocalBits, lengthPrefixed, registrySize, effectiveMapper, targetRegistrySize);
+                        input,
+                        size,
+                        maximumLocalBits,
+                        lengthPrefixed,
+                        registrySize,
+                        effectiveMapper,
+                        targetRegistrySize);
         if (fingerprint != SectionStore.NOT_STORED) {
             var stored = SectionStore.sharedBiome(
                     input,
@@ -472,7 +490,8 @@ public final class PalettedSection {
 
     private static PalettedSection read(
             ByteBuf input, int size, int minimumBits, int maximumLocalBits, int registrySize, boolean lengthPrefixed) {
-        var section = new PalettedSection(size, minimumBits, maximumLocalBits, registrySize, 0, null, 0, NO_WORDS);
+        var section =
+                new PalettedSection(size, minimumBits, maximumLocalBits, registrySize, 0, null, 0, NO_WORDS, false);
         int wireBits = input.readByte();
         section.configure(wireBits);
         if (section.bits == 0 && !section.isGlobal()) {
@@ -539,6 +558,7 @@ public final class PalettedSection {
 
     /** Pinned 26.3 PalettedContainer.write framing: bits, palette, fixed-length words. */
     public void write(ByteBuf output) {
+        long[] plain = plainWords();
         output.writeByte(bits);
         if (!isGlobal()) {
             if (bits == 0) Wire.writeVarInt(output, palette[0]);
@@ -547,12 +567,12 @@ public final class PalettedSection {
                 for (int i = 0; i < paletteSize; i++) Wire.writeVarInt(output, palette[i]);
             }
         }
-        for (long word : words) output.writeLong(word);
+        for (int i = 0, length = wordCount(); i < length; i++) output.writeLong(plain[i]);
     }
 
     /** The bytes {@link #write(ByteBuf)} writes. */
     public int writtenBytes() {
-        int bytes = 1 + words.length * Long.BYTES;
+        int bytes = 1 + wordCount() * Long.BYTES;
         if (isGlobal()) return bytes;
         if (bits == 0) return bytes + varIntBytes(palette[0]);
         bytes += varIntBytes(paletteSize);
@@ -574,8 +594,9 @@ public final class PalettedSection {
                 for (int i = 0; i < paletteSize; i++) at = putVarInt(into, at, palette[i]);
             }
         }
-        for (long word : words) {
-            BIG_ENDIAN_LONGS.set(into, at, word);
+        long[] plain = plainWords();
+        for (int i = 0, length = wordCount(); i < length; i++) {
+            BIG_ENDIAN_LONGS.set(into, at, plain[i]);
             at += Long.BYTES;
         }
         return at;
@@ -633,7 +654,8 @@ public final class PalettedSection {
                         bits,
                         palette.clone(),
                         paletteSize,
-                        words.clone());
+                        words.clone(),
+                        packed);
         for (int i = 0; i < paletteSize; i++) result.palette[i] = mapped(mapper, palette[i], targetRegistrySize);
         result.registrySize = targetRegistrySize;
         return result;
@@ -675,11 +697,12 @@ public final class PalettedSection {
     }
 
     private void configure(int requestedBits) {
-        bits = requestedBits == 0
-                ? 0
-                : requestedBits >= 1 && requestedBits <= maximumLocalBits
-                        ? Math.max(minimumBits, requestedBits)
-                        : 32 - Integer.numberOfLeadingZeros(registrySize - 1);
+        bits = (byte)
+                (requestedBits == 0
+                        ? 0
+                        : requestedBits >= 1 && requestedBits <= maximumLocalBits
+                                ? Math.max(minimumBits, requestedBits)
+                                : 32 - Integer.numberOfLeadingZeros(registrySize - 1));
         boolean global = requestedBits < 0 || requestedBits > maximumLocalBits;
         palette = global ? null : new int[1 << bits];
         paletteSize = 0;
@@ -700,6 +723,7 @@ public final class PalettedSection {
 
     private int codeAt(int index) {
         if (bits == 0) return 0;
+        if (packed) return PackedCells.code(words, bits, index);
         int word = wordIndex(index, bits);
         return (int) (words[word] >>> ((index - word * VALUES_PER_WORD[bits]) * bits) & ((1L << bits) - 1));
     }
@@ -729,7 +753,7 @@ public final class PalettedSection {
     }
 
     public int getAndSet(int index, int state) {
-        if (sharedStorage) ownStorage();
+        if (sharedStorage || packed) ownStorage();
         int code = idFor(state);
         int previous = get(index);
         setCode(index, code);
@@ -778,7 +802,8 @@ public final class PalettedSection {
                 bits,
                 palette == null ? null : palette.clone(),
                 paletteSize,
-                words.clone());
+                packed ? words : words.clone(),
+                packed);
     }
 
     /** As {@link #copy}, sharing this section's storage until either section is next written. */
@@ -786,7 +811,7 @@ public final class PalettedSection {
         if (canonical) return owned();
         if (stored) throw new IllegalStateException(STORED_WRITE);
         var result = new PalettedSection(
-                size, minimumBits, maximumLocalBits, registrySize, bits, palette, paletteSize, words);
+                size, minimumBits, maximumLocalBits, registrySize, bits, palette, paletteSize, words, packed);
         result.sharedStorage = true;
         sharedStorage = true;
         sharedByPool = false;
@@ -854,9 +879,9 @@ public final class PalettedSection {
                 || paletteSize == 0
                 || paletteSize > 1 << bits
                 || palette.length > 1 << maximumLocalBits
-                || words.length != (size + 64 / bits - 1) / (64 / bits)) return null;
+                || wordCount() != (size + 64 / bits - 1) / (64 / bits)) return null;
         var twin = new PalettedSection(
-                size, minimumBits, maximumLocalBits, registrySize, bits, palette, paletteSize, words);
+                size, minimumBits, maximumLocalBits, registrySize, bits, palette, paletteSize, words, packed);
         twin.sharedStorage = true;
         twin.stored = true;
         sharedStorage = true;
@@ -867,7 +892,7 @@ public final class PalettedSection {
     /** A section over a {@link SectionStore} entry's storage, as an own read of the same container holds it. */
     PalettedSection storeView() {
         var view = new PalettedSection(
-                size, minimumBits, maximumLocalBits, registrySize, bits, palette, paletteSize, words);
+                size, minimumBits, maximumLocalBits, registrySize, bits, palette, paletteSize, words, packed);
         view.sharedStorage = true;
         view.sharedByStore = true;
         return view;
@@ -943,6 +968,72 @@ public final class PalettedSection {
         return -1;
     }
 
+    /** The words a container of this width holds them in: {@link #words} themselves unless packed. */
+    int wordCount() {
+        return packed ? (size + VALUES_PER_WORD[bits] - 1) / VALUES_PER_WORD[bits] : words.length;
+    }
+
+    /**
+     * The first {@link #wordCount} elements are this section's words, which the caller only reads; of a packed section
+     * they are this thread's scratch until its next call.
+     */
+    long[] plainWords() {
+        if (!packed) return words;
+        return unpacked(scratchWords());
+    }
+
+    private static byte[] scratchCodes() {
+        WeakReference<byte[]> reference = CODES.get();
+        byte[] scratch = reference == null ? null : reference.get();
+        if (scratch == null) {
+            scratch = new byte[PackedCells.SCRATCH_CODES];
+            CODES.set(new WeakReference<>(scratch));
+        }
+        return scratch;
+    }
+
+    private static long[] scratchWords() {
+        WeakReference<long[]> reference = PLAIN_WORDS.get();
+        long[] scratch = reference == null ? null : reference.get();
+        if (scratch == null) {
+            scratch = new long[PackedCells.SCRATCH_WORDS];
+            PLAIN_WORDS.set(new WeakReference<>(scratch));
+        }
+        return scratch;
+    }
+
+    private long[] unpacked(long[] into) {
+        PackedCells.unpack(words, bits, into, bits == 4 ? null : scratchCodes());
+        return into;
+    }
+
+    private boolean sameWords(PalettedSection other) {
+        if (packed && other.packed) return Arrays.equals(words, other.words);
+        int length = wordCount();
+        return length == other.wordCount() && Arrays.equals(plainWords(), 0, length, other.plainWords(), 0, length);
+    }
+
+    /**
+     * Packs the words of this block section, which no other thread and no other section reads yet, when that makes them
+     * clearly smaller. Every read gives the same as before, and the next write unpacks them.
+     */
+    void pack() {
+        if (packed
+                || sharedStorage
+                || size != 4096
+                || minimumBits != 4
+                || isGlobal()
+                || bits == 0
+                || palette.length != 1 << bits
+                || words.length != (size + VALUES_PER_WORD[bits] - 1) / VALUES_PER_WORD[bits]) return;
+        long[] smaller = PackedCells.pack(words, bits, bits == 4 ? null : scratchCodes(), scratchWords());
+        if (smaller == null) return;
+        words = smaller;
+        palette = Arrays.copyOf(palette, paletteSize);
+        packed = true;
+        indices = null;
+    }
+
     private void ownStorage() {
         if (canonical) throw new IllegalStateException("A canonical section is never written");
         if (stored) throw new IllegalStateException(STORED_WRITE);
@@ -954,8 +1045,9 @@ public final class PalettedSection {
             SectionStore.cloneCounter.increment();
             sharedByStore = false;
         }
-        if (palette != null) palette = palette.clone();
-        words = words.clone();
+        if (palette != null) palette = packed ? Arrays.copyOf(palette, 1 << bits) : palette.clone();
+        words = packed ? unpacked(new long[wordCount()]) : words.clone();
+        packed = false;
         sharedStorage = false;
     }
 
@@ -1050,14 +1142,16 @@ public final class PalettedSection {
         if (paletteSize == 1
                 || bits == 0
                 || !localPaletteWithin(limit)
-                || words.length != (size + perWord - 1) / perWord) {
+                || wordCount() != (size + perWord - 1) / perWord) {
             forEachCount(consumer);
             return;
         }
         int[] counts = new int[1 << bits];
         long mask = (1L << bits) - 1;
         int index = 0;
-        for (long word : words) {
+        long[] plain = plainWords();
+        for (int i = 0, length = wordCount(); i < length; i++) {
+            long word = plain[i];
             for (int shift = 0; shift < perWord * bits && index < size; shift += bits, index++)
                 counts[(int) (word >>> shift & mask)]++;
         }
@@ -1080,7 +1174,7 @@ public final class PalettedSection {
         if (paletteSize == 1
                 || bits == 0
                 || !localPaletteWithin(weightByState.length)
-                || words.length != (size + perWord - 1) / perWord) return -1;
+                || wordCount() != (size + perWord - 1) / perWord) return -1;
         long[] weights = codeWeights(1 << bits);
         for (int code = 0, entries = Math.min(paletteSize, 1 << bits); code < entries; code++) {
             long weight = weightByState[palette[code]];
@@ -1088,10 +1182,12 @@ public final class PalettedSection {
             weights[code] = weight;
         }
         long sum;
-        if (size != words.length * perWord) sum = packedSum(weights, perWord);
-        else if (bits == 4) sum = nibbleSum(weights);
-        else if (bits == 8) sum = byteSum(weights);
-        else sum = packedSum(weights, perWord);
+        long[] plain = plainWords();
+        int length = wordCount();
+        if (size != length * perWord) sum = packedSum(plain, length, weights, perWord);
+        else if (bits == 4) sum = nibbleSum(plain, length, weights);
+        else if (bits == 8) sum = byteSum(plain, length, weights);
+        else sum = packedSum(plain, length, weights, perWord);
         return sum >= ABSENT_CODE_WEIGHT ? -1 : sum;
     }
 
@@ -1108,9 +1204,10 @@ public final class PalettedSection {
         return weights;
     }
 
-    private long nibbleSum(long[] weights) {
+    private static long nibbleSum(long[] words, int length, long[] weights) {
         long even = 0, odd = 0;
-        for (long word : words) {
+        for (int i = 0; i < length; i++) {
+            long word = words[i];
             for (int shift = 0; shift < 64; shift += 8) {
                 even += weights[(int) (word >>> shift) & 15];
                 odd += weights[(int) (word >>> (shift + 4)) & 15];
@@ -1119,9 +1216,10 @@ public final class PalettedSection {
         return even + odd;
     }
 
-    private long byteSum(long[] weights) {
+    private static long byteSum(long[] words, int length, long[] weights) {
         long even = 0, odd = 0;
-        for (long word : words) {
+        for (int i = 0; i < length; i++) {
+            long word = words[i];
             for (int shift = 0; shift < 64; shift += 16) {
                 even += weights[(int) (word >>> shift) & 255];
                 odd += weights[(int) (word >>> (shift + 8)) & 255];
@@ -1130,14 +1228,14 @@ public final class PalettedSection {
         return even + odd;
     }
 
-    private long packedSum(long[] weights, int perWord) {
+    private long packedSum(long[] words, int length, long[] weights, int perWord) {
         long mask = (1L << bits) - 1, sum = 0;
         int full = size / perWord;
         for (int index = 0; index < full; index++) {
             long word = words[index];
             for (int slot = 0; slot < perWord; slot++, word >>>= bits) sum += weights[(int) (word & mask)];
         }
-        if (full < words.length) {
+        if (full < length) {
             long word = words[full];
             for (int slot = full * perWord; slot < size; slot++, word >>>= bits) sum += weights[(int) (word & mask)];
         }
@@ -1146,6 +1244,7 @@ public final class PalettedSection {
 
     boolean isUniform() {
         if (bits == 0) return true;
+        if (packed) return PackedCells.uniform(words);
         int first = codeAt(0), perWord = 64 / bits, full = size / perWord;
         if (words.length != (size + perWord - 1) / perWord) {
             for (int i = 1; i < size; i++) if (codeAt(i) != first) return false;
@@ -1162,7 +1261,7 @@ public final class PalettedSection {
 
     int contentHash() {
         int hash = 31 * (31 + bits) + size;
-        hash = 31 * hash + wordsHash(words);
+        hash = 31 * hash + wordsHash(plainWords(), wordCount());
         hash = 31 * hash + (isGlobal() ? 3 : bits == 0 ? 0 : bits <= 4 ? 1 : 2);
         if (!isGlobal()) {
             hash = 31 * hash + paletteSize;
@@ -1171,10 +1270,14 @@ public final class PalettedSection {
         return hash;
     }
 
-    /** {@link Arrays#hashCode(long[])} of {@code words}, summed in four independent lanes of 31^4 steps. */
     static int wordsHash(long[] words) {
+        return wordsHash(words, words.length);
+    }
+
+    /** {@link Arrays#hashCode(long[])} of the first {@code length} words, in four independent lanes of 31^4 steps. */
+    private static int wordsHash(long[] words, int length) {
         int lane0 = 0, lane1 = 0, lane2 = 0, lane3 = 1;
-        int full = words.length & ~3;
+        int full = length & ~3;
         for (int i = 0; i < full; i += 4) {
             lane0 = 923521 * lane0 + Long.hashCode(words[i]);
             lane1 = 923521 * lane1 + Long.hashCode(words[i + 1]);
@@ -1182,7 +1285,7 @@ public final class PalettedSection {
             lane3 = 923521 * lane3 + Long.hashCode(words[i + 3]);
         }
         int hash = 31 * (31 * (31 * lane0 + lane1) + lane2) + lane3;
-        for (int i = full; i < words.length; i++) hash = 31 * hash + Long.hashCode(words[i]);
+        for (int i = full; i < length; i++) hash = 31 * hash + Long.hashCode(words[i]);
         return hash;
     }
 
@@ -1201,7 +1304,8 @@ public final class PalettedSection {
             IntUnaryOperator mapper,
             int targetRegistrySize,
             int copiedAt) {
-        return skipIfEncodes(input, 4096, 4, 8, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, copiedAt);
+        return skipIfEncodes(
+                input, 4096, 4, 8, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, copiedAt);
     }
 
     int skipIfEncodesBiome(
@@ -1277,7 +1381,8 @@ public final class PalettedSection {
         if (wireBits < 1 || wireBits > maximumLocalBits || Math.max(minimumBits, wireBits) != bits) return copiedAt;
         int capacity = 1 << bits;
         int entries = Wire.readLength(input, bits <= 4 ? capacity : input.readableBytes());
-        if (entries != paletteSize || palette.length != Math.max(capacity, entries)) return copiedAt;
+        if (entries != paletteSize || (packed ? capacity : palette.length) != Math.max(capacity, entries))
+            return copiedAt;
         for (int i = 0; i < entries; i++) {
             int id = Wire.readVarInt(input);
             if (id < 0 || id >= sourceRegistrySize) return copiedAt;
@@ -1285,10 +1390,11 @@ public final class PalettedSection {
             if (mapped != palette[i] || mapped < 0 || mapped >= targetRegistrySize) return copiedAt;
         }
         int perWord = 64 / bits, length = (size + perWord - 1) / perWord;
-        if (words.length != length) return copiedAt;
+        if (wordCount() != length) return copiedAt;
         if (lengthPrefixed && Wire.readLength(input, input.readableBytes() / Long.BYTES) != length) return copiedAt;
         int bytes = length * Long.BYTES;
         if (input.readableBytes() < bytes) return copiedAt;
+        long[] words = plainWords();
         int index = input.readerIndex();
         int held = copiedAt;
         byte[] array = input.hasArray() ? input.array() : index == copiedAt ? heldBytes() : null;
@@ -1319,14 +1425,14 @@ public final class PalettedSection {
                 || bits == 0
                 || paletteSize == 0
                 || paletteSize > 1 << bits
-                || words.length != (size + 64 / bits - 1) / (64 / bits)) return SectionStore.NOT_STORED;
-        return SectionStore.sectionFingerprint(size, bits, palette, paletteSize, words);
+                || wordCount() != (size + 64 / bits - 1) / (64 / bits)) return SectionStore.NOT_STORED;
+        return SectionStore.sectionFingerprint(size, bits, palette, paletteSize, plainWords(), wordCount());
     }
 
     boolean sameContents(PalettedSection other) {
         return bits == other.bits
                 && isGlobal() == other.isGlobal()
-                && Arrays.equals(words, other.words)
+                && sameWords(other)
                 && (isGlobal()
                         || paletteSize == other.paletteSize
                                 && Arrays.equals(palette, 0, paletteSize, other.palette, 0, other.paletteSize));

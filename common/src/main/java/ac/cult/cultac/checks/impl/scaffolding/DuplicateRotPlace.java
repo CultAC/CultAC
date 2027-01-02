@@ -65,6 +65,8 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
         static final int MIN_REPEATS = 3;
         // Vanilla turns by whole mouse counts, so a hand repeats a turn of n counts about once in n places.
         static final double MIN_ODDS = 1.0E6;
+        // MouseHandler#turnPlayer at full sensitivity: 8 * (0.6 + 0.2)^3 * 0.15 degrees a count.
+        static final double LARGEST_COUNT = 0.6144;
         static final int MAX_PLACE_GAP_TICKS = 20;
 
         private float lastTurn;
@@ -81,7 +83,7 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
             repeats = repeat ? repeats + 1 : 0;
             lastTurn = turn;
             lastTick = tick;
-            return repeats >= MIN_REPEATS && Math.pow(counts, repeats) >= MIN_ODDS;
+            return repeats >= MIN_REPEATS && Math.pow(Math.max(counts, turn / LARGEST_COUNT), repeats) >= MIN_ODDS;
         }
 
         int repeats() {

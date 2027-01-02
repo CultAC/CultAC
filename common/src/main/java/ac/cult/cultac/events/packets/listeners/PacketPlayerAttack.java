@@ -31,6 +31,7 @@ public class PacketPlayerAttack {
     @CultPacketHandler
     public void onInteract(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
+        player.getInventory().settleHeldSlotEcho();
         player.attackStrength.onSelectedSlotSent();
         if (packet.action() == InteractAction.ATTACK) {
             if (!player.isBedrockMovement()) {

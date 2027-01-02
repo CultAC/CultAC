@@ -62,6 +62,15 @@ class DuplicateRotPlaceTest {
             assertEquals(repeats >= 10, turns.place(2.4576F, 4, repeats * 2), "repeats " + repeats);
     }
 
+    /** Turns of one size alone teach a count of that size, which no mouse sensitivity has. */
+    @Test
+    void aCountLargerThanAnyMouseTurnsByDoesNotExcuseARun() {
+        DuplicateRotPlace.RepeatedTurns turns = new DuplicateRotPlace.RepeatedTurns();
+        boolean flagged = false;
+        for (int repeats = 0; repeats < 15; repeats++) flagged = turns.place(3, 1, repeats * 2);
+        assertTrue(flagged);
+    }
+
     private static void assertNoFlag(DuplicateRotPlace.RepeatedTurns turns, float turn, int... ticks) {
         for (int tick : ticks) {
             assertFalse(turns.place(turn, COUNTS, tick), "tick " + tick);

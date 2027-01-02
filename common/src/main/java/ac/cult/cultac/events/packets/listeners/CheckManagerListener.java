@@ -340,6 +340,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         boolean laterMovementThisClientTick = false;
         // A teleport acknowledgement is not LocalPlayer#tick movement.
         if (!teleport.isTeleport()) {
+            player.getInventory().settleHeldSlotEcho();
             // The first movement after a horse mount reports the look AbstractHorse#addPassenger turned the player to.
             if (packet.hasRotation() && player.horseMountLook.reports(packet.yaw(), packet.pitch()))
                 player.snapLook(packet.yaw(), packet.pitch());
@@ -1253,6 +1254,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
+        player.getInventory().settleHeldSlotEcho();
         player.compensatedWorld.advanceClientPredictionSequence(packet.sequence());
         breakPassengerRotationPair(event, player);
         int useOnsThisTick = ++player.packetStateData.useItemOnsThisClientTick;
@@ -1502,6 +1504,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // A tick end made for a stalled client says nothing of the packets still on their way.
         if (event.isSynthetic()) player.clientFluidShapes.interrupted();
         else player.clientFluidShapes.clicksEnded();
+        if (!event.isSynthetic()) player.getInventory().settleHeldSlotEcho();
         if (!event.isSynthetic()) player.useSwing.tickEnded();
         player.blockActionReconciler.clientTickEnded();
         player.compensatedEntities.vehicles.onSlotTickEnd();
