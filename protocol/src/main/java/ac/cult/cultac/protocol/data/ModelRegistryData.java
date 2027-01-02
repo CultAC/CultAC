@@ -90,9 +90,10 @@ public final class ModelRegistryData {
         add(values, name);
     }
 
+    /** Versions name mostly the same entries: each name is held once. */
     private static void add(List<String> values, String name) {
         if (name.isBlank()) throw new ProtocolResolutionException("Blank model registry name");
-        values.add(name);
+        values.add(name.intern());
     }
 
     /** {@code block, name, key=v1,v2, ...}: every combination in order, the last property varying fastest. */
