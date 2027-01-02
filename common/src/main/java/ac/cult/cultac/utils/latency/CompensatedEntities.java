@@ -1548,6 +1548,19 @@ public class CompensatedEntities {
         rideTickSeat = handlerSeat = null;
     }
 
+    /**
+     * The height of the local player's own feet: the engine's position is the root's while it steers one, and a boat
+     * seats its rider below that.
+     */
+    public double feetY() {
+        PacketEntity riding = playerEntity.getRiding();
+        if (player.isBedrockMovement()
+                || riding == null
+                || riding != selfRidingRoot()
+                || riding.clientPhysicalPosition == null) return player.y;
+        return player.y + Math.min(0.0D, seatOn(riding).y - riding.clientPhysicalPosition.y);
+    }
+
     /** The last ride tick's seat while it still supplies the player's position. */
     public Vec3 lastRideTickSeat() {
         return rideTickSeat;
