@@ -52,6 +52,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A rider saddles the donkey it sits on. AbstractHorse#getControllingPassenger turns to the rider, so the root becomes
@@ -184,6 +185,50 @@ class SaddleControlSwitchTest {
             double jump = ((PacketEntityHorse) f.player.compensatedEntities.getEntity(DONKEY)).jumpStrength * 0.4F;
             double rise = (jump - 0.08) * 0.98F;
             assertExactTick(f, target.add(0, jump + rise, 0), false, "off the path");
+        }
+    }
+
+    /** LivingEntity#aiStep damps the delta movement the client still has until it handles the next set_entity_motion. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_4"})
+    void aRiderlessMountTakesItsMotionWhenTheClientHandlesIt(ClientVersion client) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+            f.addEntity(DONKEY, "minecraft:donkey", START.add(0, 0, 4));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            motion(f, new Vec3(0.1, 0, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var donkey = f.player.compensatedEntities.getEntity(DONKEY);
+            f.player.sendTransaction();
+            int before = f.player.lastTransactionSent.get();
+            motion(f, new Vec3(0, 0, 0.2));
+            f.pongThrough(before);
+            f.tickEnd();
+            assertEquals(new Vec3(0.1 * 0.98, 0, 0), donkey.deltaMovement);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.tickEnd();
+            assertEquals(new Vec3(0, 0, 0.2 * 0.98), donkey.deltaMovement);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"minecraft:donkey", "minecraft:nautilus"})
+    void aMountStillToSpawnTakesItsMotionWhenTheClientHandlesIt(String type) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.addEntity(DONKEY, type, START.add(0, 0, 4));
+            f.player.sendTransaction();
+            int before = f.player.lastTransactionSent.get();
+            motion(f, new Vec3(0, 0, 0.2));
+            f.pongThrough(before);
+            f.tickEnd();
+            var mount = f.player.compensatedEntities.getEntity(DONKEY);
+            assertEquals(Vec3.ZERO, mount.deltaMovement);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.tickEnd();
+            assertEquals(new Vec3(0, 0, 0.2 * 0.98), mount.deltaMovement);
         }
     }
 
