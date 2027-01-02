@@ -394,7 +394,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
         /** Pig and Strider#tickRidden turn the root to the rider, while a move on a path names the path's rotation. */
         private float yaw(PacketEntity root) {
-            return hasActiveServerPath(root) ? player.xRot : yaw;
+            return hasActiveServerPath(root) ? riderYaw() : yaw;
         }
 
         @Override
@@ -1112,7 +1112,12 @@ public final class CompensatedVehicleState implements Debuggable {
         }
         if (vehicle instanceof PacketEntityHappyGhast ghast) return ghast.getRiddenTickYaw(player.xRot);
         if (vehicle instanceof PacketEntityNautilus nautilus) return nautilus.getRiddenTickYaw(player.xRot);
-        return player.xRot;
+        return riderYaw();
+    }
+
+    /** The yaw Entity#setRot leaves a root its tickRidden turns to the rider's, whose own yaw is unbounded. */
+    private float riderYaw() {
+        return player.xRot % 360.0F;
     }
 
     /** The pitch a living root's tickRidden turns it to before travel: getRiddenRotation's half of the rider's. */
