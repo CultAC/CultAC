@@ -285,6 +285,38 @@ class SaddleControlSwitchTest {
     }
 
     /**
+     * LivingEntity#isVisuallySwimming: a FALL_FLYING pose whose glide the server ended slows LocalPlayer#modifyInput until
+     * Player#updatePlayerPose ends that tick, and the root travels on that input in the next.
+     */
+    @Test
+    void aGlideThatEndsOnASteeredMountSlowsItForOneTick() throws Exception {
+        double full = 0.98F * (0.175F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
+        double first = full * 0.3F;
+        double second = first * (0.6F * 0.91F) + full;
+        try (var f = ridden()) {
+            endGlide(f);
+            assertExactTick(f, START.add(0, 0, first), true, "slowed");
+            assertExactTick(f, START.add(0, 0, first + second), true, "after");
+        }
+        try (var f = ridden()) {
+            endGlide(f);
+            assertExactTick(f, START.add(0, 0, first), true, "slowed");
+            double slowedTwice = first * (0.6F * 0.91F) + first;
+            PredictionResult result = controlledTick(f, START.add(0, 0, first + slowedTwice), true, "slowed twice");
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    private static void endGlide(JavaTickFixture f) throws Exception {
+        saddle(f);
+        f.player.isGliding = true;
+        assertExactTick(f, START, true, "gliding");
+        f.player.isGliding = false;
+        f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+        assertExactTick(f, START, true, "glide ends");
+    }
+
+    /**
      * Controlled ticks from interpolation step 2 of 3 under {@code input} forward at {@code speed}, as
      * LivingEntity#travelInAir moves them on stone. The passive root stood still, so its first move is horizontal only
      * and Entity#move leaves it off the ground for the next tick.
