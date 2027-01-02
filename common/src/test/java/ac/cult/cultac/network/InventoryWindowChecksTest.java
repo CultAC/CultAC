@@ -50,6 +50,7 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import io.netty.buffer.ByteBuf;
+import com.google.gson.JsonParser;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -330,6 +331,33 @@ class InventoryWindowChecksTest {
         }
     }
 
+    /** ServerboundContainerClickPacket names a changed stack's item and count, and hashes its components. */
+    @Test
+    void splitSwapOfAStackWithComponentsMatchesItsHashedClaim() throws Exception {
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            fillMainInventory(f);
+            var menu = f.player.getInventory().menu;
+            var plain = ItemUtil.modelItems().stack("minecraft:white_bed", 4);
+            var bed = plain.copy();
+            bed.components(bed.components().with("minecraft:custom_data", JsonParser.parseString("{\"kit\":1}")));
+            menu.getSlot(39).set(bed);
+            menu.getSlot(29).set(ItemUtil.modelItems().stack("minecraft:iron_helmet", 1));
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, 29, 3, WindowClickType.SWAP,
+                    Map.of(29, plain.copyWithCount(1), 39, plain.copyWithCount(3)), SimItemStack.EMPTY)));
+            verify(check, never()).flag();
+
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, 29, 3, WindowClickType.SWAP,
+                    Map.of(29, plain.copyWithCount(1), 39, plain.copyWithCount(2)), SimItemStack.EMPTY)));
+            verify(check).flag();
+        }
+    }
+
+    /** AbstractContainerMenu#doClick throws the result again for as long as the client refills its slot. */
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
     void hotbarCraftFillsLastSpaceBeforeBottleReturn(ClientVersion version) throws Exception {

@@ -1304,8 +1304,14 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         };
     }
 
+    /** From 1.21.5 a HashedStack names a changed slot's item and count; its components are hashes. */
     private static boolean claimsStack(InventoryClick click, int slot, SimItemStack expected) {
-        return sameStack(click.changedSlots().get(slot), expected) && click.matches().test(slot, expected);
+        SimItemStack claim = click.changedSlots().get(slot);
+        return claim != null
+                && claim.isEmpty() == expected.isEmpty()
+                && (claim.isEmpty()
+                        || claim.getItem() == expected.getItem() && claim.getCount() == expected.getCount())
+                && click.matches().test(slot, expected);
     }
 
     /** Only defer consecutive swings while there is a result that can drop multiple stacks. */
