@@ -115,11 +115,11 @@ public final class UnsentSlotStart {
                 player.getInventory().getHeldItem());
     }
 
-    /** The client versions whose MultiPlayerGameMode and Minecraft#tick this models: 1.21.11 and 26.2 to 26.4. */
+    /** The client versions whose MultiPlayerGameMode and Minecraft#tick this models: 1.21.11 and 26.2 to 26.4.1. */
     static boolean sendsSlotAfterStart(ClientVersion version) {
         return version == ClientVersion.V_1_21_11
                 || (version.isNewerThanOrEquals(ClientVersion.V_26_2)
-                        && version.isOlderThanOrEquals(ClientVersion.V_26_4));
+                        && version.isOlderThanOrEquals(ClientVersion.V_26_4_1));
     }
 
     /** The client's first slot after the START, sent in its tick or the next one's MultiPlayerGameMode#tick. */
