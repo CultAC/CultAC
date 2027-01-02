@@ -2206,6 +2206,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.pickScale = pickScale;
     }
 
+    public TeleportGroundHold getGroundHold() {
+        return this.groundHold;
+    }
+
     /** Whether the current ride has executed Entity#rideTick, rather than only passenger packet handlers. */
     public boolean hasRideTick() {
         return this.rideTicked;
