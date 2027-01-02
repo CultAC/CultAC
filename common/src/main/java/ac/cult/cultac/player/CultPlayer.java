@@ -2250,6 +2250,11 @@ public class CultPlayer implements GrimUser {
                 && compensatedEntities.getSelf().getOpLevel() >= 2;
     }
 
+    /** Whether the client may not have handled the last LOGIN yet. */
+    public boolean loginInFlight() {
+        return lastTransactionReceived.get() < packetStateData.loginProof;
+    }
+
     /** Mayfly changes at the ping ahead of its packet. */
     public void setCanFly(boolean canFly) {
         if (this.canFly && !canFly) flightRevokedAt = lastTransactionReceived.get();
