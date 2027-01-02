@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoSneakSlow;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
+import ac.cult.cultac.checks.impl.prediction.runner.TeleportGroundHold;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -252,8 +253,11 @@ public class HorizontalAnalyzer implements EngineCheck {
         List<Vec3> cutInputs = shoveEnd.atBlock()
                 ? ReportedKeyInput.travelInputsFrom(player, result, lastResult, shoveEnd.position())
                 : null;
-        boolean collidesX = result.getCollideAxisData().getX().isLikelyCollide();
-        boolean collidesZ = result.getCollideAxisData().getZ().isLikelyCollide();
+        TeleportGroundHold hold = player.checkManager.getSimulationProcessor().getGroundHold();
+        boolean collidesX = result.getCollideAxisData().getX().isLikelyCollide()
+                || hold.keptWall(result, Collisions.Axis.X) != 0;
+        boolean collidesZ = result.getCollideAxisData().getZ().isLikelyCollide()
+                || hold.keptWall(result, Collisions.Axis.Z) != 0;
         if (collidesX || collidesZ) {
             // angleToCutInput judges a cut input only at the blocks the shove's travel ends at.
             if (cutInputs != null
@@ -606,7 +610,11 @@ public class HorizontalAnalyzer implements EngineCheck {
         CollideAxisData collide = result.getCollideAxisData();
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
-        if (axisCollide == null || !axisCollide.isLikelyCollide()) return 0;
+        if (axisCollide == null || !axisCollide.isLikelyCollide()) {
+            return player == null
+                    ? 0
+                    : faces(player.checkManager.getSimulationProcessor().getGroundHold().keptWall(result, axis));
+        }
         if (axisCollide.getSide() == 0) return flushFaces(player, result, axis) | flushFacesAtEnd(player, result, axis);
         double moved = axis == Collisions.Axis.X ? result.getTarget().x : result.getTarget().z;
         double past = axisCollide.getSide() * (moved - axisCollide.getResult());

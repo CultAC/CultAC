@@ -64,6 +64,36 @@ class JavaLiquidJumpCollisionTest {
         }
     }
 
+    /** A block placed into the player's side: LocalPlayer#moveTowardsClosestSpace pushes it out as the jump lands. */
+    @Test
+    void aJumpAtTheLavaSinkInsideABlockLandsOnTheSpot() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            PredictionResult jump = jumpInsideABlock(client, 0.0D);
+            assertTrue(exact(jump), client + " jump: " + describe(jump));
+        }
+    }
+
+    @Test
+    void aGroundedFallInsideABlockFlags() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            assertRejected(jumpInsideABlock(client, LAVA_SINK), "GroundSpoof");
+        }
+    }
+
+    private static PredictionResult jumpInsideABlock(ClientVersion client, double fall) throws Exception {
+        try (var f = pool(client, BlockIds.LAVA, 0)) {
+            Vec3 start = new Vec3(0.2D, DEEP_Y - 2.0D * LAVA_SINK, 0.5D);
+            f.place(start, new Vec3(0.0D, LAVA_SINK, 0.0D));
+            f.input(NONE);
+            Vec3 position = start.add(0.0D, LAVA_SINK, 0.0D);
+            PredictionResult sink = f.tick(position, false);
+            assertTrue(exact(sink), client + " sink: " + describe(sink));
+            f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y + 2, 0), BlockIds.STONE.defaultState());
+            if (fall == 0.0D) f.input(JUMP);
+            return f.tick(position.add(0.1D, fall, 0.0D), true);
+        }
+    }
+
     @Test
     void aJumpWithTheFeetUnderTheLavaRisesOnce() throws Exception {
         for (ClientVersion client : CLIENTS) {

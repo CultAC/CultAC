@@ -69,6 +69,31 @@ class VehicleTeleportUnderRiderTest {
         }
     }
 
+    /**
+     * InterpolationHandler#interpolate carries the travel the first report hid into the target, and Entity#setRot kept
+     * the yaw of that travel within a turn: the sine table answers the rider's own yaw one step beside it.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11, 0, false", "V26_2, V_26_2, 0, false", "V1_21_11, V_1_21_11, 0.00002, true"})
+    void aRiderTurnedPastATurnCarriesItsTravelIntoTheTarget(
+            ProtocolVersion protocol, ClientVersion version, double past, boolean flags) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "horse");
+            f.player.xRot = -449.72592F;
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            assertClean(f.rideTick(START, true), offset, -1);
+            teleport(f, TARGET);
+            assertClean(f.rideTick(TARGET, true), offset, 0);
+            float yaw = (f.player.xRot % 360F) * ((float) Math.PI / 180F);
+            double travel = 0.98F * SPEED;
+            Vec3 carried = new Vec3(
+                    -f.player.trigHandler.clientSin(yaw) * travel, 0, f.player.trigHandler.clientCos(yaw) * travel);
+            PredictionResult result = f.rideTick(TARGET.add(carried).add(0, 0, past), true);
+            assertEquals(flags, offset.violations > 0, describe(result));
+        }
+    }
+
     private static void assertClean(PredictionResult result, Check offset, int tick) {
         String report = "tick " + tick + " " + describe(result) + " target " + result.getTarget() + " closest "
                 + result.getAcceptedClosestToTarget();

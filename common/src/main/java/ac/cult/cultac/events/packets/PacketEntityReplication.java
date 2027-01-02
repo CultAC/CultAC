@@ -582,6 +582,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
         var simulation = player.checkManager.getSimulationProcessor();
         boolean loading = simulation.beginLoadingLevelTick();
+        boolean rides = !player.isBedrockMovement() && player.compensatedEntities.playerEntity.getRiding() != null;
+        List<PacketEntity> riders = rides ? new ArrayList<>() : List.of();
+        List<SimpleCollisionBox> riderBoxes = rides ? new ArrayList<>() : List.of();
+        if (rides) simulation.findRidersTickingAfterRide(riders, riderBoxes);
         tickEntityInterpolationAtClientTickEnd(
                 holdsEntitiesAfterUnsentTravel(), receivedClientTickEnd(), entity -> true);
         player.compensatedEntities.tickUntrackedRiderInterpolations();
@@ -589,6 +593,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         player.compensatedEntities.vehicles.onClientTickEnd();
         simulation.recordRideTick();
         player.compensatedEntities.recordRideTickSeat();
+        Vec3 seat = player.compensatedEntities.lastRideTickSeat();
+        if (rides && seat != null) simulation.recordPushesAfterRide(seat, riders, riderBoxes);
         player.compensatedEntities.vehicles.updateServerControlledSafeSetbackPositionOnTickEnd();
         if (loading) simulation.finishLoadingLevelTick();
         transformTick++;
@@ -1035,8 +1041,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         });
     }
 
-    // Movement, projectile, falling block and primed TNT ticks and the camera's Entity#getKnownMovement
-    // consume receipt-time velocity.
+    // Movement, projectile, falling block and primed TNT ticks, a mount's aiStep and pushes, and the camera's
+    // Entity#getKnownMovement consume receipt-time velocity.
     // Other entities retain it until a later proven packet makes them the vehicle.
     private boolean readsVelocityOnReceipt(int entityId) {
         Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
@@ -1051,7 +1057,18 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 || tracked != null
                         && (PacketEntityHurtingProjectile.isHurtingProjectile(tracked.getEntityType())
                                 || PacketEntityMovingBlock.isMovingBlock(player, tracked.getEntityType())
-                                || tracked.getEntityType() == EntityTypeIds.FISHING_BOBBER);
+                                || tracked.getEntityType() == EntityTypeIds.FISHING_BOBBER
+                                || isSteerableMob(tracked.getEntityType()));
+    }
+
+    /** Whether a mob of {@code type} can travel on its rider's input, from the delta movement its own ticks left. */
+    private static boolean isSteerableMob(int type) {
+        return EntityTypeUtil.isHorseFamily(type)
+                || EntityTypeUtil.isCamelFamily(type)
+                || EntityTypeUtil.isHappyGhast(type)
+                || EntityTypeUtil.isNautilusFamily(type)
+                || type == EntityTypeIds.PIG
+                || type == EntityTypeIds.STRIDER;
     }
 
     @CultPacketHandler
@@ -1690,17 +1707,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 if (!(hook instanceof PacketEntityHook)) return;
 
                 PacketEntityHook hookEntity = (PacketEntityHook) hook;
-                if (hookEntity.attached == player.entityID) {
+                PacketEntity vehicle = pulledVehicle(hookEntity.attached);
+                if (hookEntity.attached == player.entityID || vehicle != null) {
                     PacketEntity owner = player.compensatedEntities.getEntity(hookEntity.owner);
                     if (owner == null) return;
 
                     player.compensatedEntities.fishingRodPulls.add(FishingRodPull.of(
-                            player.compensatedEntities.currentMovementBox(owner),
+                            ownerBox(owner),
                             hookEntity.pullPositions(player),
                             hookEntity.attachedFeet(),
                             BoundingBoxSize.getWidth(player, owner),
                             BoundingBoxSize.getHeight(player, owner),
-                            hookEntity.pullHeightReach()));
+                            hookEntity.pullHeightReach(),
+                            vehicle));
                 }
             };
             whenHandled(event, Proof.BEFORE_NEXT_TICK, applyHookPull);
@@ -1717,6 +1736,25 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             PlayerObserver observer = player.observer;
             if (observer != null) observer.totemPopped();
         }
+    }
+
+    private SimpleCollisionBox ownerBox(PacketEntity owner) {
+        Vec3 seat = owner == player.compensatedEntities.playerEntity ? player.compensatedEntities.currentSeat() : null;
+        return seat == null
+                ? player.compensatedEntities.currentMovementBox(owner)
+                : GetBoundingBox.getPacketEntityBoundingBox(player, seat.x, seat.y, seat.z, owner);
+    }
+
+    /** From 26.3 FishingHook#pullEntity pulls every entity that canSimulateMovement: also a vehicle the player steers. */
+    private @Nullable PacketEntity pulledVehicle(int entityId) {
+        PacketEntity riding = player.compensatedEntities.playerEntity.getRiding();
+        return riding != null
+                        && riding.getEntityId() == entityId
+                        && !player.isBedrockMovement()
+                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                        && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(riding)
+                ? riding
+                : null;
     }
 
     @CultPacketHandler
@@ -2211,7 +2249,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
         // Leaving the vehicle reseeds from the velocity the player held; the resync's zero motion follows it.
         if (resync == DismountResync.NONE) simulation.seedRideTickVelocity();
-        else simulation.seedStartingVelocity(player.compensatedEntities.playerEntity.deltaMovement);
+        else simulation.resyncRideTickVelocity(player.compensatedEntities.playerEntity.deltaMovement);
         simulation.endRide();
     }
 
@@ -2555,6 +2593,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (entity == null) {
             return;
         }
+        if (movement.hasPosition) entity.leftWhereSteered = false;
         // ClientPacketListener#handleEntityPositionSync: lerpHeadTo, then the move, for an entity the client does not
         // move itself.
         if (movement.headSync != HeadSync.NONE && entity instanceof PacketEntityHorse horse) {

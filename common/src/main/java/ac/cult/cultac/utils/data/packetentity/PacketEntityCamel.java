@@ -1,7 +1,9 @@
 package ac.cult.cultac.utils.data.packetentity;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.EntityPose;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 
 public class PacketEntityCamel extends PacketEntityHorse {
 
@@ -86,6 +88,14 @@ public class PacketEntityCamel extends PacketEntityHorse {
     /** Camel#refuseToMove at the client game time {@code gameTime}. */
     public boolean refuseToMove(long gameTime) {
         return isCamelSitting() || isInPoseTransition(gameTime);
+    }
+
+    /** Camel#refuseToMove at the client game time, which a set_time on its way leaves open. */
+    public DesyncStatus refusesToMove(CompensatedWorld world) {
+        boolean refuses = refuseToMove(world.latestClientGameTime());
+        return refuses == refuseToMove(world.earliestClientGameTime())
+                ? DesyncStatus.fromBoolean(refuses)
+                : DesyncStatus.UNKNOWN;
     }
 
     /** Camel#tickRidden: a controller with positive zza stands a fully seated camel up at {@code gameTime}. */

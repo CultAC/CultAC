@@ -118,9 +118,10 @@ public final class MovementGate {
         if (required == null || !insideUnloadedChunk()) return false;
         // check if the player is too far away from the teleport vertically
         Vec3 teleportTarget = required.getTeleportData().getLocation();
-        if (player.y > teleportTarget.y) {
+        double y = required.isVehicle() ? player.y : player.compensatedEntities.feetY();
+        if (y > teleportTarget.y) {
             if (teleports.isDebug())
-                LogUtil.info(player.getName() + " : T1 : y= " + player.y + " > " + teleportTarget.y);
+                LogUtil.info(player.getName() + " : T1 : y= " + y + " > " + teleportTarget.y);
             return true;
         }
         // only check x and z because of players falling through the world

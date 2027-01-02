@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
@@ -180,12 +181,13 @@ public final class JavaMovementEngine implements MovementEngine {
                 delta.y,
                 delta.z,
                 context.getLastOnGround().determineOptimistically());
-        Vec3 end = context.getStart().add(Collisions.appliedMove(delta, travel));
+        Vec3 applied = Collisions.appliedMove(delta, travel);
+        Vec3 end = context.getStart().add(applied);
         Pose pose = player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z);
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                 end.x, end.y, end.z, pose.width * context.getScale(), pose.height * context.getScale());
         CompensatedWorldPistons.Shove shove = player.compensatedWorld.pistons.shoveAfterTravel(
-                box, delta.y < 0.0D && delta.y != travel.y);
+                box, applied, delta.y < 0.0D && delta.y != travel.y);
         return shove != null && end.add(shove.movement()).distanceToSqr(context.getEnd()) < EXACT_END * EXACT_END
                 ? shove
                 : null;
@@ -334,7 +336,9 @@ public final class JavaMovementEngine implements MovementEngine {
         if (context.getKeys().jump() && VelocityTransformer.reportsJumping(player, context)) return true;
         if (!result.getCollideAxisData().couldCollideHorizontally()) return false;
         return result.getCollideAxisData().getX().isLikelyCollide() && !CultMath.equal(attempted.x, movement.x)
-                || result.getCollideAxisData().getZ().isLikelyCollide() && !CultMath.equal(attempted.z, movement.z);
+                || result.getCollideAxisData().getZ().isLikelyCollide() && !CultMath.equal(attempted.z, movement.z)
+                // The accepted input stops at the wall the keys push into.
+                || ClientHorizontalCollision.pushedIntoWall(result);
     }
 
     private static PredictionCommit commitNextTick(

@@ -92,6 +92,27 @@ class JavaClimbCarrySlowFallingTest {
         assertFalse(exact(secondTickOfASlowFall(first, first)), "a glide");
     }
 
+    /** LivingEntity#travelInFluid reads the gravity before the move, while the player still rises. */
+    @Test
+    void aCeilingInWaterLeavesARiseItsFullGravity() throws Exception {
+        PredictionResult sinks = underAWaterCeiling(-0.08 / 16);
+        assertTrue(exact(sinks), describe(sinks));
+        assertFalse(exact(underAWaterCeiling(-0.007)), "a faster sink");
+    }
+
+    private static PredictionResult underAWaterCeiling(double sink) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y + 7, 0), BlockIds.STONE.defaultState());
+            f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(2, FLOOR_Y + 6, 2));
+            f.pongThrough(slowFalling(f));
+            Vec3 start = new Vec3(0.5, FLOOR_Y + 7 - (double) 1.8F - 0.1, 0.5);
+            f.place(start, new Vec3(0, 0.3, 0));
+            PredictionResult hit = f.tick(start.add(0, 0.1, 0), false);
+            assertTrue(exact(hit), "ceiling: " + describe(hit));
+            return f.tick(start.add(0, 0.1 + sink, 0), false);
+        }
+    }
+
     private static PredictionResult secondTickOfASlowFall(double first, double second) throws Exception {
         try (var f = new JavaTickFixture()) {
             f.pongThrough(slowFalling(f));

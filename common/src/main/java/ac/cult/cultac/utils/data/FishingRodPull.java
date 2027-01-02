@@ -1,11 +1,12 @@
 package ac.cult.cultac.utils.data;
 
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * One {@code FishingHook#pullEntity} of the local player: the hook owner's possible box, and the hook's possible
+ * One {@code FishingHook#pullEntity} of the local player, or of the {@code vehicle} it steers: the hook owner's possible box, and the hook's possible
  * positions, or null when the hook pulls from the player's {@code Entity#getY(0.8)} at {@code hookedFeet}, or at the
  * player's own feet when that is null. {@code ownerPosition} is null when the owner's position is one of several. The
  * hook may be {@code hookHeightReach} above or below its positions.
@@ -15,12 +16,13 @@ public record FishingRodPull(
         @Nullable SimpleCollisionBox hookPositions,
         @Nullable Vec3 hookedFeet,
         @Nullable Vec3 ownerPosition,
-        double hookHeightReach) {
+        double hookHeightReach,
+        @Nullable PacketEntity vehicle) {
     /** Room for the float width of an entity's box around a double position. */
     private static final double BOX_ROUNDING = 1.0E-6D;
 
     public FishingRodPull(SimpleCollisionBox owner, @Nullable SimpleCollisionBox hookPositions) {
-        this(owner, hookPositions, null, null, 0.0D);
+        this(owner, hookPositions, null, null, 0.0D, null);
     }
 
     /** The pull of an owner {@code width} wide and {@code height} high somewhere in {@code owner}. */
@@ -30,7 +32,8 @@ public record FishingRodPull(
             @Nullable Vec3 hookedFeet,
             float width,
             float height,
-            double hookHeightReach) {
+            double hookHeightReach,
+            @Nullable PacketEntity vehicle) {
         boolean known = owner.maxX - owner.minX - width < BOX_ROUNDING
                 && owner.maxY - owner.minY - height < BOX_ROUNDING
                 && owner.maxZ - owner.minZ - width < BOX_ROUNDING;
@@ -41,7 +44,8 @@ public record FishingRodPull(
                 known
                         ? new Vec3((owner.minX + owner.maxX) / 2.0D, owner.minY, (owner.minZ + owner.maxZ) / 2.0D)
                         : null,
-                hookHeightReach);
+                hookHeightReach,
+                vehicle);
     }
 
     /**

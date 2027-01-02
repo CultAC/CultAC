@@ -4,6 +4,7 @@ import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
@@ -16,6 +17,7 @@ import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 
 public class NoFall implements EngineCheck {
     private static final VanillaStepProof STEP_PROOF = new VanillaStepProof();
@@ -73,6 +75,7 @@ public class NoFall implements EngineCheck {
             }
         } else if (result.getSimulationContext().isOnGround()
                 && !endsOnFloor(downCollide, travelY, stuckSpeedY)
+                && !landsOnTinyFall(player, result)
                 && !STEP_PROOF.canStandAtDestination(player, result, lastResult)) {
             result.addFlag(noFallPseudo, () -> "true", 0.1);
             flaggedNoFall = true;
@@ -125,7 +128,8 @@ public class NoFall implements EngineCheck {
         Vec3 shoved = ExternalMovementUncertainty.shoveAfterTravel(player, result);
         SimpleCollisionBox reported = ExternalMovementUncertainty.reportedBoxAfterTravel(player, result);
         SimpleCollisionBox travelled = reported.copy().offset(-shoved.x, -shoved.y, -shoved.z).expand(-2.0E-4);
-        return player.compensatedWorld.pistons.shovesWithoutDownwardMove(travelled, reported);
+        return player.compensatedWorld.pistons.shovesWithoutDownwardMove(
+                result.getSimulationContext().getFromActualPose(), travelled, reported);
     }
 
     /**
@@ -149,6 +153,21 @@ public class NoFall implements EngineCheck {
         return downCollide != null
                 && downCollide.isLikelyCollide()
                 && travelY * stuckSpeedY <= downCollide.inMovementSpace(stuckSpeedY) + 0.001;
+    }
+
+    /**
+     * Shapes#collide returns 0 for a distance under 1.0E-7 as soon as one shape meets the moved box, whichever side it
+     * is on, and Entity#move takes that for a floor. LivingEntity#jumpInLiquid leaves such a fall in lava, where the
+     * sink ends at -0.04 and the jump adds 0.04F.
+     */
+    private static boolean landsOnTinyFall(CultPlayer player, PredictionResult result) {
+        Vec3 move = result.getAcceptedClosestToTarget();
+        if (!(move.y < 0.0D && move.y > -SimpleCollisionBox.COLLISION_EPSILON) || result.getTarget().y != 0.0D) {
+            return false;
+        }
+        SimulationContext context = result.getSimulationContext();
+        boolean onGround = context.getLastOnGround() == DesyncStatus.TRUE;
+        return Collisions.collide(player, context.getFromActualPose(), move.x, move.y, move.z, onGround).y == 0.0D;
     }
 
     private static void handleBedrockResult(

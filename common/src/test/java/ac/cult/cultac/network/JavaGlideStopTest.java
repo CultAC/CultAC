@@ -141,7 +141,7 @@ class JavaGlideStopTest {
         resolved.set(player, version);
         for (int x = ((int) Math.floor(start.x) >> 4) - 1; x <= ((int) Math.floor(start.x) >> 4) + 1; x++) {
             for (int z = ((int) Math.floor(start.z) >> 4) - 1; z <= ((int) Math.floor(start.z) >> 4) + 1; z++) {
-                player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+                JavaTickFixture.provenColumn(player, x, z);
             }
         }
         player.gamemode = GameMode.SURVIVAL;

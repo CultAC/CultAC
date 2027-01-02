@@ -52,8 +52,8 @@ public class PacketEntityHook extends PacketEntity {
     private int blocksBelowSurface;
     // A HOOKED_IN_ENTITY tick has set the hook on the hooked entity.
     private boolean onAttached;
-    // Where the local player's own tick left the player before that tick, on which a teleport handled since has no
-    // part.
+    // Where the local player's own tick left the player, or the vehicle it is on, before that tick, on which a teleport
+    // handled since has no part.
     private @Nullable Vec3 attachedFeet;
     // Entity#tickCount.
     private int ticks;
@@ -102,7 +102,9 @@ public class PacketEntityHook extends PacketEntity {
         ticks++;
         if (!flying) {
             if (attached >= 0) onAttached = true;
-            if (attached == player.entityID) attachedFeet = new Vec3(player.x, player.y, player.z);
+            PacketEntity riding = player.compensatedEntities.playerEntity.getRiding();
+            if (attached == player.entityID || riding != null && attached == riding.getEntityId())
+                attachedFeet = new Vec3(player.x, player.y, player.z);
             return;
         }
         if (attached >= 0 && bobbingTicks < 0) {
@@ -235,7 +237,7 @@ public class PacketEntityHook extends PacketEntity {
         return blocks;
     }
 
-    /** The feet of the local player whose {@code Entity#getY(0.8)} the last tick set this hook on. */
+    /** The feet of the local player or its vehicle whose {@code Entity#getY(0.8)} the last tick set this hook on. */
     public @Nullable Vec3 attachedFeet() {
         return onAttached ? attachedFeet : null;
     }

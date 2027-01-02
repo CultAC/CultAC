@@ -522,6 +522,32 @@ class CreativeFlightTest {
         assertPredicted(f.tick(TAKEOFF.add(0, 0.4 + FALL, 0), false));
     }
 
+    /** Player#onClimbable is false in flight, so LivingEntity#handleOnClimbable leaves a flyer's velocity alone. */
+    @Test
+    void aFlyerOnALadderTakesItsWholeVelocity() throws Exception {
+        try (var f = flying()) {
+            PredictionResult pushed = pushedOnALadder(f);
+            assertPredicted(pushed);
+            assertTrue(pushed.getFlags().isEmpty(), describe(pushed));
+            assertEquals(0.0, antiKb(f));
+        }
+    }
+
+    @Test
+    void aClimberThatSkipsTheLadderClampFlags() throws Exception {
+        try (var f = flying(HOVER, false)) {
+            PredictionResult pushed = pushedOnALadder(f);
+            assertFalse(pushed.getFlags().isEmpty(), describe(pushed));
+        }
+    }
+
+    private static PredictionResult pushedOnALadder(JavaTickFixture f) {
+        block(f, 0, FLOOR_Y + 3, 0, BlockIds.LADDER.defaultState());
+        f.input(NONE);
+        f.pongThrough(f.velocity(new Vec3(0.4, 0, 0)));
+        return f.tick(HOVER.add(0.4, 0, 0), false);
+    }
+
     /** A landing with no keys held, then a grounded double-tap under a knockback with the takeoff jump. */
     private static PredictionResult landThenTakeOff(JavaTickFixture f) {
         f.place(TAKEOFF.add(0, 0.3, 0), new Vec3(0, -0.2, 0));
