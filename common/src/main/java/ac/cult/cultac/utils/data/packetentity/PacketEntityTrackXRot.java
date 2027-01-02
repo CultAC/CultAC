@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.data.packetentity;
 
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.CultMath;
 
 public class PacketEntityTrackXRot extends PacketEntity {
@@ -22,9 +23,26 @@ public class PacketEntityTrackXRot extends PacketEntity {
             steps = 0;
             return;
         }
+        stepYaw();
+    }
+
+    private void stepYaw() {
         if (steps > 0) {
             // MCP-Reborn InterpolationHandler#interpolate uses CultMath.rotLerp, which wraps yaw deltas.
             interpYaw = interpYaw + (CultMath.wrapDegrees(packetYaw - interpYaw) / steps--);
         }
+    }
+
+    /**
+     * The client holds one yRot: a running InterpolationHandler steps it before the client's own travel turns it, and
+     * moves its target by that turn with the next step.
+     */
+    @Override
+    public void moveLocallyControlledRoot(SimpleCollisionBox box, float yaw, float pitch) {
+        if (!hasActiveLocalRootInterpolation()) steps = 0;
+        else if (yaw != interpYaw) stepYaw();
+        super.moveLocallyControlledRoot(box, yaw, pitch);
+        packetYaw += CultMath.wrapDegrees(yaw - interpYaw);
+        interpYaw = yaw;
     }
 }
