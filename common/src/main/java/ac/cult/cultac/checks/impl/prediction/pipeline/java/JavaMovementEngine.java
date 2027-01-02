@@ -213,6 +213,13 @@ public final class JavaMovementEngine implements MovementEngine {
                 && !candidate.getInitialStartingVel().isTickSkip()) {
             return true;
         }
+        // A glide fits the move more closely than the swim ElytraCheck leaves a current's width.
+        if (currentBest != null
+                && candidate.getFlagSeverity() == 0.0
+                && currentBest.getFlagSeverity() == 0.0
+                && candidate.isGliderSwam() != currentBest.isGliderSwam()) {
+            return currentBest.isGliderSwam();
+        }
         if (currentBest == null || candidate.getFlagSeverity() != currentBest.getFlagSeverity()) {
             return candidate.isBetterThan(currentBest);
         }

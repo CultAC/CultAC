@@ -31,6 +31,7 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
+import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.inventory.ClientEquippable;
 import ac.cult.cultac.utils.inventory.EquipmentType;
@@ -1778,6 +1779,21 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 player.compensatedEntities.vehicles.onServerHandChange();
             });
         }
+    }
+
+    /**
+     * MultiPlayerGameMode#tick, ahead of what the client tick sends, sends a slot the server set unless it is the last
+     * one sent: a tick without it shows that MouseHandler#onScroll, before that tick, went back to that one.
+     */
+    public void settleHeldSlotEcho() {
+        PacketStateData state = player.packetStateData;
+        if (state.heldSlotEcho < 0 || state.carriedItemClaimedThisClientTick || player.isBedrockMovement()) return;
+        state.heldSlotEcho = -1;
+        int carried = player.checkManager.getListener(BadPacketsA.class).carriedIndex();
+        if (carried < 0 || carried > 8) return;
+        inventory.selected = carried;
+        state.lastSlotSelected = carried;
+        player.compensatedEntities.vehicles.onServerHandChange();
     }
 
     @CultPacketHandler

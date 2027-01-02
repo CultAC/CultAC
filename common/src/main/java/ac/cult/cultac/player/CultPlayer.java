@@ -2521,23 +2521,32 @@ public class CultPlayer implements GrimUser {
      * server's, so an item use the client and Cult disagree on ends at this packet's proof.
      */
     public void resyncItemUse() {
-        runSafely(this::writeSelfLivingFlags);
+        runSafely(() -> writeSelfLivingFlags(false));
+    }
+
+    /**
+     * {@link #resyncItemUse} behind a clear. LocalPlayer#onSyncedDataUpdated leaves a running use as it is, and a use of
+     * the stack the hand held before its latest slot runs until LivingEntity#updatingUsingItem ticks: only a clear lets
+     * the flags start the stack the hand holds.
+     */
+    public void restartItemUse() {
+        runSafely(() -> writeSelfLivingFlags(true));
     }
 
     /** Dispatches at the outbound position, where the send handlers run inside the write and see the flag. */
-    private void writeSelfLivingFlags() {
+    private void writeSelfLivingFlags(boolean clearFirst) {
         if (!canSendPlayPackets()) return;
         if (!user.isPreparingWrites()) {
-            user.executeAfterWrites(this::writeSelfLivingFlags);
+            user.executeAfterWrites(() -> writeSelfLivingFlags(clearFirst));
             return;
         }
         var flags = serverSentSelfLivingFlags;
-        if (flags == null) {
-            flags = EntityMetadata.Entry.byteValue(WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 0);
-        }
+        byte others = flags != null && flags.value() instanceof Byte sent ? (byte) (sent & ~1) : 0;
+        var cleared = EntityMetadata.Entry.byteValue(WatchableIndexUtil.LIVING_ENTITY_FLAGS, others);
         resendingSelfLivingFlags = true;
         try {
-            user.write(new EntityMetadata(entityID, List.of(flags)));
+            if (clearFirst && flags != null) user.write(new EntityMetadata(entityID, List.of(cleared)));
+            user.write(new EntityMetadata(entityID, List.of(flags == null ? cleared : flags)));
         } finally {
             resendingSelfLivingFlags = false;
         }

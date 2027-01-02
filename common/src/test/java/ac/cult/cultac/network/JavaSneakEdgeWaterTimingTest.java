@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -16,6 +17,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A crouched player held at the floor's edge at x = 9 by Player#maybeBackOffFromEdge, on ticks after the water blocks in
@@ -63,6 +66,62 @@ class JavaSneakEdgeWaterTimingTest {
                     DesyncStatus.UNKNOWN,
                     result.getSimulationContext().getWorldData().getInWater());
             assertTrue(flagsSpeed(result), describe(result));
+        }
+    }
+
+    /**
+     * An edge holds every move toward it while the water around the player may be gone, so the client's velocity is the
+     * one of a player in the water all along, or out of it.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {3, 6})
+    void theVelocityTheEdgeHidesInWaterThatMayBeGoneIsReleasedWithShift(int held) throws Exception {
+        PredictionResult result = releaseAfterHoldInOpenWater(held, 0.0);
+        assertTrue(exact(result), describe(result));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {3, 6})
+    void aReleaseBeyondTheVelocityHiddenInWaterThatMayBeGoneIsRejected(int held) throws Exception {
+        PredictionResult result = releaseAfterHoldInOpenWater(held, 0.3);
+        assertFalse(exact(result), describe(result));
+    }
+
+    private static PredictionResult releaseAfterHoldInOpenWater(int held, double further) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            for (int z = -8; z <= 8; z++) {
+                for (int x = -8; x <= 9; x++) {
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.WATER.defaultState());
+                }
+            }
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            f.player.xRot = YAW;
+            f.player.yRot = 20.0F;
+            double velocity = 1.5;
+            f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(velocity, 0.0, 0.0));
+            for (int tick = 0; tick < held; tick++) {
+                dryAndRefill(f);
+                f.input(SneakEdgeClient.SNEAK_TOWARD_EDGE);
+                PredictionResult result = f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true);
+                assertEquals(
+                        DesyncStatus.UNKNOWN,
+                        result.getSimulationContext().getWorldData().getInWater());
+                assertTrue(exact(result), "tick " + tick + " " + describe(result));
+                float scale = tick == 0 ? 1.0F : 0.3F;
+                velocity += ClientMoveInput.of(f, SneakEdgeClient.SNEAK_TOWARD_EDGE, scale, 0.02F, YAW).x;
+                velocity *= WATER_FRICTION;
+            }
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            return f.tick(new Vec3(EDGE_X + velocity + further, FLOOR_Y, 0.5), true);
+        }
+    }
+
+    private static void dryAndRefill(JavaTickFixture f) {
+        for (int z = 0; z <= 1; z++) {
+            for (int x = 8; x <= 9; x++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), 0);
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.WATER.defaultState());
+            }
         }
     }
 

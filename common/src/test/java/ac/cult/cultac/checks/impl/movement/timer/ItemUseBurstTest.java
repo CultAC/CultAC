@@ -311,8 +311,86 @@ class ItemUseBurstTest {
         });
     }
 
+    /**
+     * A hand swap and a use of the off hand in one client tick. The server swaps {@code main} in and uses it. The client
+     * still holds {@code off} there, which starts no use, until the slot behind the server's use flag reaches it a round
+     * trip after the press. Returns whether the use flags go out again behind that slot.
+     */
+    private static boolean swapAndUse(Fixture f, int i, SimItemStack main, SimItemStack off, SimItemStack sent) {
+        return swapAndUse(f, i, main, off, sent, false);
+    }
+
+    private static boolean swapAndUse(
+            Fixture f, int i, SimItemStack main, SimItemStack off, SimItemStack sent, boolean ackFirst) {
+        f.heldServerSlot(HOTBAR_0, main);
+        f.heldServerSlot(Inventory.SLOT_OFFHAND, off);
+        var storage = f.inventory().inventory.getInventoryStorage();
+        storage.setItem(HOTBAR_0, main);
+        storage.setItem(Inventory.SLOT_OFFHAND, off);
+        f.check.onPlayerAction(
+                null,
+                f.player,
+                new ServerboundPlayerAction(
+                        PlayerAction.SWAP_ITEM_WITH_OFFHAND, new BlockPos(0, 0, 0), Direction.DOWN, 0));
+        f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.OFF_HAND, i + 1, 0, 0));
+        f.now.addAndGet(20_000_000L);
+        if (ackFirst) f.check.serverAck(i + 1);
+        f.check.serverFlags(USING_OFF_HAND, new CultPlayer.TrackedTransaction(1000 + 2 * i, null));
+        boolean restarts = false;
+        if (sent != null) {
+            var event = f.heldServerSlot(Inventory.SLOT_OFFHAND, sent);
+            restarts = !event.getTasksAfterSend().isEmpty();
+            event.getTasksAfterSend().forEach(Runnable::run);
+            if (restarts) f.check.flagsResent(new CultPlayer.TrackedTransaction(1001 + 2 * i, null));
+        }
+        f.unslowedTicks(3);
+        f.check.acknowledge(1000 + 2 * i);
+        f.check.acknowledge(1001 + 2 * i);
+        return restarts;
+    }
+
     private static SimItemStack stack(String item) {
         return ItemUtil.modelItems().stack(item, 1);
+    }
+
+    @Test
+    void aSwappedStackUsedInItsTickStartsAtTheFlagsResentBehindItsSlot() {
+        for (boolean ackFirst : new boolean[] {false, true})
+            for (String main : List.of("minecraft:shield", "minecraft:golden_apple"))
+                for (String off : List.of("minecraft:diamond_boots", "minecraft:splash_potion"))
+                    run(f -> {
+                        for (int i = 0; i < 20; i++) {
+                            assertTrue(swapAndUse(f, i, stack(main), stack(off), stack(main), ackFirst), main);
+                            f.ticks(6);
+                            f.check.onPlayerAction(null, f.player, f.release());
+                            f.check.serverFlags((byte) 0, null);
+                            f.ticks(3);
+                        }
+                        verify(f.player, times(20)).restartItemUse();
+                        assertEquals(0, f.check.violations);
+                    });
+    }
+
+    @Test
+    void aClientThatRunsOnAfterTheResentFlagsOfASwappedStackIsFlagged() {
+        run(f -> {
+            SimItemStack shield = stack("minecraft:shield");
+            assertTrue(swapAndUse(f, 0, shield, stack("minecraft:diamond_boots"), shield));
+            f.unslowedTicks(15);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void aUseOfTheHandsOwnStackBehindASwapAPluginCancelledIsJudgedAsBefore() {
+        for (String main : List.of("minecraft:diamond_sword", "minecraft:iron_spear", "minecraft:bread"))
+            run(f -> {
+                assertFalse(swapAndUse(f, 0, stack(main), stack("minecraft:shield"), null));
+                f.unslowedTicks(15);
+                finish(f);
+                assertEquals(1, f.check.violations, main);
+            });
     }
 
     /** Consumable#canConsume: a client that is full starts no meal, and its server may already be hungry. */
@@ -510,6 +588,15 @@ class ItemUseBurstTest {
             var slot = new InventoryPackets.Slot(0, 1, HOTBAR_0, item);
             var event = send(slot);
             inventory().onContainerSetSlot(event, original, slot);
+            return event;
+        }
+
+        /** A server write into {@code slot} of the player's menu whose proof the client has not acknowledged. */
+        PacketSendEvent<InventoryPackets.Slot> heldServerSlot(int slot, SimItemStack item) {
+            var packet = new InventoryPackets.Slot(0, 1, slot, item);
+            var event = send(packet);
+            event.receiptProof(90);
+            inventory().onContainerSetSlot(event, original, packet);
             return event;
         }
 

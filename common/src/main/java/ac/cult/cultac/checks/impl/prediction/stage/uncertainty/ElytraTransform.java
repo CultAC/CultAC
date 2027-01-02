@@ -11,6 +11,8 @@ import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
 
 public class ElytraTransform implements UncertaintyHandler {
+    public static final String REASON = "elytra";
+
     /** Holds for a start trace, whose pre-collision velocity is its position: the pipeline runs this first. */
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
@@ -89,7 +91,7 @@ public class ElytraTransform implements UncertaintyHandler {
         allowed.expand(0, yUncertainty, 0);
 
         Vec3 cut = VectorUtils.cutBoxToVector(end, allowed);
-        return start.withXYZ(cut.x, cut.y, cut.z, "elytra");
+        return start.withXYZ(cut.x, cut.y, cut.z, REASON);
     }
 
     /**

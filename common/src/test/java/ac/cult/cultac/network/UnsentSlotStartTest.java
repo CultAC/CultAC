@@ -97,6 +97,30 @@ class UnsentSlotStartTest {
         }
     }
 
+    /** The old dig ran for several ticks. Only the slot of the next tick shows an item that breaks the block at once. */
+    @Test
+    void aDigBehindAnInstantReplacementNeedsTheSlotThatMadeIt() throws Exception {
+        for (boolean selects : new boolean[] {true, false}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, 4.5);
+                digs.start(AT_EYES);
+                for (int tick = 0; tick < 4; tick++) {
+                    s.swing();
+                    s.endTick();
+                }
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+                digs.start(AT_EYES);
+                s.swing();
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+                s.endTick();
+                if (selects) digs.select(SWORD_SLOT);
+                digs.start(BEHIND);
+                s.endTick();
+                assertEquals(!selects, s.flags.containsKey("BreakVisibility"), s.flags.toString());
+            }
+        }
+    }
+
     private static void replaceDig(Session s, Digs digs) {
         digs.start(AT_EYES);
         s.swing();

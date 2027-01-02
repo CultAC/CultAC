@@ -157,7 +157,9 @@ public class Sneaking implements UncertaintyHandler {
 
     /** A start carried from SneakEdgeBackoff is the client's deltaMovement; skipped ticks may have hidden more. */
     private static boolean carried(PredictionResult lastResult, PredVector start) {
-        return lastResult != null && lastResult.isSneakEdgeCarried() && !start.isTickSkip();
+        if (lastResult == null || start.isTickSkip()) return false;
+        SneakEdgeBackoff.OpenWaterCarries openWater = lastResult.getSneakEdgeOpenWater();
+        return lastResult.isSneakEdgeCarried() || openWater != null && openWater.starts(start.carriedStart());
     }
 
     /**

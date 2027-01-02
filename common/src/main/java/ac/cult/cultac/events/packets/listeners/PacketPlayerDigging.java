@@ -20,6 +20,7 @@ public class PacketPlayerDigging {
     // LOW
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
+        player.getInventory().settleHeldSlotEcho();
         Hand hand = packet.hand();
         SimItemStack item = player.getInventory().getHandItem(hand);
         if (RiptideUtil.isTrident(item)
@@ -47,6 +48,12 @@ public class PacketPlayerDigging {
     @CultPacketHandler
     public void onPlayerAction(
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
+        // A screen or a teleport ends a dig and a use outside the tick, before the client sends its slot.
+        // MultiPlayerGameMode#releaseUsingItem sends the slot first.
+        boolean mayPrecedeSlot = packet.action() == PlayerAction.ABORT_DESTROY_BLOCK
+                || packet.action() == PlayerAction.CANCEL_USE_ITEM
+                || packet.action() == PlayerAction.RELEASE_USE_ITEM && releaseMayBeCancel(player);
+        if (!mayPrecedeSlot) player.getInventory().settleHeldSlotEcho();
         if (packet.action() == PlayerAction.RELEASE_USE_ITEM) {
             PacketStateData state = player.packetStateData;
             Hand hand = state.riptideUseHand;

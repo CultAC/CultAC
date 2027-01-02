@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.BlockProps;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
@@ -311,11 +313,81 @@ class JavaSprintSwimStartTest {
         }
     }
 
+    /**
+     * The water of the swimming box may be gone for a tick, which ends the swim, and comes back. The client stands up:
+     * LocalPlayer#aiStep stops its sprint in that water, and only a wet standing eye lets it sprint again. On these
+     * slabs the swimming eye is above the water around the feet, and the standing eye in the layer over the air.
+     */
+    @Test
+    void aSprintAfterASwimThatMayHaveEndedNeedsAWetStandingEye() throws Exception {
+        int dry = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
+        int wet = BlockProps.WATERLOGGED.with(dry, true);
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
+            for (boolean deep : new boolean[] {true, false}) {
+                try (var f = pool(FLOOR_Y + 2, version)) {
+                    SprintG sprintG = sprintG(f);
+                    float yaw = 0.0F;
+                    fillFloorLayer(f, FLOOR_Y, wet);
+                    settle(f);
+                    Vec3[] state = startSwim(f, yaw, FLOOR_Y + 0.5);
+
+                    fillFloorLayer(f, FLOOR_Y + 1, BlockIds.AIR.defaultState());
+                    if (!deep) fillFloorLayer(f, FLOOR_Y + 2, BlockIds.AIR.defaultState());
+                    settle(f);
+                    fillFloorLayer(f, FLOOR_Y, dry);
+                    waterTick(f, state, yaw);
+                    assertTrue(f.player.swimState.mayHaveEnded());
+
+                    fillFloorLayer(f, FLOOR_Y, wet);
+                    settle(f);
+                    command(f, PlayerCommandAction.STOP_SPRINTING);
+                    wadeTick(f, state, yaw);
+                    command(f, PlayerCommandAction.START_SPRINTING);
+                    for (int tick = 0; tick < 3; tick++) waterTick(f, state, yaw);
+                    assertEquals(deep, sprintG.violations == 0, version + " deep " + deep);
+                }
+            }
+        }
+    }
+
+    /**
+     * LocalPlayer#aiStep ends the sprint of a client that left the swim in shallow water, so a sprint that goes on
+     * proves the swim, also where the swimming eye stays in water.
+     */
+    @Test
+    void aSprintKeptInShallowWaterClosesTheSwimThatMayHaveEnded() throws Exception {
+        for (ClientVersion version :
+                new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3, ClientVersion.V_26_4}) {
+            for (int openTicks = 1; openTicks <= 3; openTicks++) {
+                try (var f = pool(FLOOR_Y + 2, version)) {
+                    float yaw = 0.0F;
+                    Vec3[] state = startSwim(f, yaw);
+                    for (int y = 1; y <= 2; y++) fillFloorLayer(f, FLOOR_Y + y, BlockIds.AIR.defaultState());
+                    settle(f);
+                    for (int tick = 0; tick < openTicks; tick++) {
+                        fillFloorLayer(f, FLOOR_Y, BlockIds.AIR.defaultState());
+                        fillFloorLayer(f, FLOOR_Y, BlockIds.WATER.defaultState());
+                        waterTick(f, state, yaw);
+                        assertTrue(f.player.swimState.mayHaveEnded(), version + " tick " + tick);
+                    }
+                    settle(f);
+                    for (int tick = 0; tick < 3; tick++) waterTick(f, state, yaw);
+                    assertTrue(f.player.swimState.swimming(), version.toString());
+                    assertFalse(f.player.swimState.mayHaveEnded(), version + " after " + openTicks);
+                }
+            }
+        }
+    }
+
     /** A sprinter on the pool floor under three ticks of forward swimming, in the swimming pose. */
     private static Vec3[] startSwim(JavaTickFixture f, float yaw) {
+        return startSwim(f, yaw, FLOOR_Y);
+    }
+
+    private static Vec3[] startSwim(JavaTickFixture f, float yaw, double y) {
         f.player.xRot = yaw;
         f.player.yRot = 0.0F;
-        Vec3[] state = {new Vec3(0.5, FLOOR_Y, -7.0), Vec3.ZERO};
+        Vec3[] state = {new Vec3(0.5, y, -7.0), Vec3.ZERO};
         f.place(state[0], Vec3.ZERO);
         assertExact(f.tick(state[0], true), "standing");
         command(f, PlayerCommandAction.START_SPRINTING);
@@ -323,6 +395,10 @@ class JavaSprintSwimStartTest {
         for (int tick = 1; tick < 4; tick++) waterTick(f, state, yaw);
         assertEquals(Pose.SWIMMING, f.player.pose);
         return state;
+    }
+
+    private static void settle(JavaTickFixture f) {
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     private static void fillFloorLayer(JavaTickFixture f, int y, int blockState) {

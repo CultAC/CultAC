@@ -21,6 +21,7 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.latency.UnsentSlotStart;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
@@ -187,7 +188,10 @@ public class Phase extends Check implements PostPredictionListener {
                     if (ClientBlockProperties.isConnectingBlock(state)) {
                         continue;
                     }
-                    if (!bedrock && BlockIds.is(state, BlockIds.MOVING_PISTON) && wasShovedInto(box)) continue;
+                    if (!bedrock
+                            && (BlockIds.is(state, BlockIds.MOVING_PISTON)
+                                    || player.compensatedWorld.pistons.movedOnLastClientTick(blockPos))
+                            && wasShovedInto(box)) continue;
 
                     // Simply resync if the player has ghost blocks.
                     if (!bedrock && entersNothingInClientLevel(newBox, location)) {
@@ -246,10 +250,16 @@ public class Phase extends Check implements PostPredictionListener {
 
     /**
      * Whether a push of PistonMovingBlockEntity#moveCollidedEntities or #fixEntityWithinPistonBase may have left the
-     * player inside {@code moving} before the travel. The push ignores the moving blocks that move its way.
+     * player inside {@code moving} before the travel. The push ignores the moving blocks that move its way, which the
+     * server may have put down before the travel.
      */
     private boolean wasShovedInto(SimpleCollisionBox moving) {
-        SimpleCollisionBox push = player.compensatedWorld.pistons.pushOnLastClientTick(oldBox);
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        // From 26.3 the query leaves out an overlap within the epsilon, which AABB#intersects counts.
+        SimpleCollisionBox push = pistons.pushOnLastClientTick(
+                pistons.reportsAfterBlockEntities()
+                        ? oldBox.copy().expand(SimpleCollisionBox.COLLISION_EPSILON)
+                        : oldBox);
         SimpleCollisionBox reached = new SimpleCollisionBox(
                 oldBox.minX + Math.min(push.minX, 0.0),
                 oldBox.minY + Math.min(push.minY, 0.0),

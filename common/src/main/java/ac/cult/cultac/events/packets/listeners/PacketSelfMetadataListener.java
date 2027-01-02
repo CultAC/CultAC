@@ -185,8 +185,8 @@ public class PacketSelfMetadataListener {
                     boolean stops = ((byte) handValue & 0x01) == 0;
                     int preceding = player.lastTransactionSent.get();
                     var proof = player.appendTrailingProofTransaction(event);
-                    if (resent) player.itemUseBurst.flagsResent(proof);
-                    else player.itemUseBurst.serverFlags((byte) handValue, proof);
+                    if (!resent) player.itemUseBurst.serverFlags((byte) handValue, proof);
+                    else if (((byte) handValue & 1) != 0) player.itemUseBurst.flagsResent(proof);
                     if (proof != null) {
                         if (!event.isInsideBundle()) event.bundle();
                         if (stops)
