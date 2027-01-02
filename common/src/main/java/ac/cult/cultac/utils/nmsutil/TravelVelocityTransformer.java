@@ -4,6 +4,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.math.Vec3;
@@ -29,6 +30,17 @@ public final class TravelVelocityTransformer {
         List<Vec3> frictions = new ArrayList<>(4);
         transformInto(player, onGround, from, playerVelocity, result, additionalBlockFriction, frictions);
         return frictions;
+    }
+
+    /** Whether a Java client's travel started upward and a ceiling took that velocity. */
+    private static boolean roseIntoCeiling(CultPlayer player, PredictionResult result) {
+        MovementTrace trace = player.isBedrockMovement() || result.getValidMovements() == null
+                ? null
+                : result.getValidMovements().getClosestTrace();
+        return trace != null
+                && trace.preCollisionMovement() != null
+                && trace.preCollisionMovement().y > 0.0D
+                && trace.position().y < trace.preCollisionMovement().y;
     }
 
     private static boolean isBoatVehicle(PredictionResult result) {
@@ -94,7 +106,9 @@ public final class TravelVelocityTransformer {
                 // LivingEntity#getEffectiveGravity uses stored deltaMovement,
                 // not the collision-clipped packet displacement. This matters
                 // when a slow-falling player hits a ceiling.
-                boolean falling = movedVelocity.y <= 0.0D;
+                // LivingEntity#travelInFluid reads both before the move.
+                boolean falling =
+                        movedVelocity.y <= 0.0D && !((inWater || inLava) && roseIntoCeiling(player, result));
                 double grav = player.compensatedEntities.getEntityInControl().gravity;
                 if (falling && result.getSimulationContext().getEntities().getSlowFallingAmplifier() != null) {
                     grav = Math.min(grav, 0.01D);
