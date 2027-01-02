@@ -352,7 +352,9 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
      */
     private boolean continuesDigs() {
         ClientVersion version = player.getClientVersion();
-        return !player.isBedrockMovement() && (version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2);
+        return !player.isBedrockMovement() && (version == ClientVersion.V_1_21_11
+                        || version == ClientVersion.V_26_1
+                        || version == ClientVersion.V_26_2);
     }
 
     /** The tick holds a click, or more swings than Minecraft#continueAttack makes: the single swings around it count. */
