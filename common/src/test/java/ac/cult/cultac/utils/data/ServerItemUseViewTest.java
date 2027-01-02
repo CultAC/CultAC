@@ -458,6 +458,74 @@ class ServerItemUseViewTest {
         assertEquals(100, mealsPressed(true, false, SLOWED), 1e-6);
     }
 
+    /**
+     * A use over six frames that each answer a ping and then run {@code ticksPerFrame} ticks 30 ms apart, with
+     * {@code framePeriods} between two frames' starts. The release comes {@code releaseAfter} ticks into the last.
+     */
+    private static double framesOfSlowTicks(int ticksPerFrame, int framePeriods, int releaseAfter) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:bow");
+        long frame = h.now;
+        h.view.acknowledge(-100, frame);
+        h.view.use(false, 1, frame, List.of());
+        h.view.serverFlags(true, false, 1, frame);
+        for (int i = 0; i < 6; i++) {
+            for (int tick = 1; tick <= ticksPerFrame; tick++) {
+                long at = frame + tick * ms(30);
+                if (i == 5 && tick == releaseAfter + 1) h.view.release(at);
+                h.view.tickEnd(SLOWED, 0, at);
+            }
+            frame += framePeriods * TICK;
+            h.view.acknowledge(-99 + i, frame);
+        }
+        h.view.tickEnd(SLOWED, 0, frame + TICK);
+        h.view.acknowledge(-90, frame + 2 * TICK);
+        assertEquals(1, h.finished.size());
+        return debt(h);
+    }
+
+    /** Minecraft#runTick runs at most 10 of the ticks due in a frame and drops the rest. */
+    @Test
+    void aFrameOfTenTicksDropsTheTimeBeyondThem() {
+        for (int releaseAfter : new int[] {0, 4, 9})
+            assertEquals(0, framesOfSlowTicks(10, 13, releaseAfter), 2, "released after " + releaseAfter);
+        assertTrue(framesOfSlowTicks(9, 13, 4) > 11);
+        assertTrue(framesOfSlowTicks(6, 12, 4) > 11);
+    }
+
+    /**
+     * Ten unslowed ticks, a freeze, and the ten ticks of its late frame. The use ends at the server inside the freeze,
+     * or at the client's release in the late frame. Returns the debt of six uses.
+     */
+    private static double unslowedTicksAheadOfAFreeze(boolean serverEnds, int freezePeriods) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 32, "minecraft:bread");
+        for (int i = 0; i < 6; i++) {
+            h.view.acknowledge(1000 + 3 * i, h.now);
+            h.view.use(false, i + 1, h.now, List.of());
+            h.view.serverFlags(true, false, 1001 + 3 * i, h.now);
+            h.ticks(10, UNSLOWED, false);
+            h.now += freezePeriods * TICK;
+            if (serverEnds) h.view.serverFlags(false, false, 1002 + 3 * i, h.now - TICK);
+            h.view.acknowledge(1001 + 3 * i, h.now);
+            if (serverEnds) h.view.acknowledge(1002 + 3 * i, h.now);
+            else h.view.release(h.now);
+            for (int tick = 0; tick < 10; tick++) h.view.tickEnd(SLOWED, 0, h.now + tick);
+            h.ticks(5, SLOWED, false);
+        }
+        assertEquals(6, h.finished.size());
+        return debt(h);
+    }
+
+    /** The freeze is out of the use's time once, whether a stall or a full frame takes it out. */
+    @Test
+    void aFrameOfTenTicksBehindAFreezeKeepsTheDebtAheadOfIt() {
+        for (boolean serverEnds : new boolean[] {false, true})
+            for (int freeze : new int[] {15, 21, 30})
+                assertTrue(
+                        unslowedTicksAheadOfAFreeze(serverEnds, freeze) > 48, "server " + serverEnds + " " + freeze);
+    }
+
     /** The flags go from the off hand's use to the main hand's with no clear between them. */
     @Test
     void theFlagsOfTheOtherHandEndAUse() {

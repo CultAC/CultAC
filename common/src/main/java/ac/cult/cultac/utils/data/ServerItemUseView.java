@@ -4,6 +4,7 @@ import ac.cult.blocksim.data.ItemComponents;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -69,6 +70,10 @@ import java.util.function.Supplier;
  * client acknowledged that end, ends the client's use at the release. A swap or slot change is sent whether or not the
  * client uses, and the client keeps using after a swap (only the server swaps) or a change to a same-item stack
  * (LivingEntity#updatingUsingItem), so after the server's end it leaves the use open until the end's proof.
+ *
+ * <p>Ticks that are slow themselves spread one frame over more than 10 periods without such a gap. Minecraft#runTick
+ * handles the queued packets and then runs the frame's ticks, so a frame starts at an answered ping: one of 10 ticks
+ * dropped what the time since the frame before it holds beyond 10 periods.
  *
  * <p>Within 10 periods Minecraft#runTick runs every due tick of a late frame. One of them can end the use, and the
  * frame runs the others right behind it. The client answers a ping on the thread that runs its ticks
@@ -219,6 +224,8 @@ public final class ServerItemUseView {
         long stallFrom = Long.MIN_VALUE;
         long stallTo;
         long stallCharged;
+        // The time Minecraft#runTick dropped between two frames of the use.
+        long droppedInFrames;
         // Whether the latest stall opened in the open pause, and the pause's time its own ticks have not covered.
         boolean stalledInPause;
         long pauseTicksFree;
@@ -386,10 +393,29 @@ public final class ServerItemUseView {
             return time > STALL_PERIODS * maxPeriod ? 0 : Math.min(time, maxPeriod);
         }
 
-        /** Uncharged stall time before {@code at}. */
+        /** Uncharged time before {@code at}: of the stalls, or of the full frames where that is more. */
         long stalled(long at) {
-            if (stallFrom == Long.MIN_VALUE) return stalledEarlier;
-            return stalledEarlier + Math.max(0, Math.min(at, stallTo) - stallFrom - stallCharged);
+            if (stallFrom == Long.MIN_VALUE) return Math.max(stalledEarlier, droppedInFrames);
+            return Math.max(
+                    droppedInFrames,
+                    stalledEarlier + Math.max(0, Math.min(at, stallTo) - stallFrom - stallCharged));
+        }
+
+        /** The client's frame at {@code to} ran all the ticks it may of the time since its last, at {@code from}. */
+        void fullFrame(long from, long to) {
+            if (paused() || !serverActive() && serverEnd < to) return;
+            droppedInFrames += dropped(from, to);
+        }
+
+        /** The time the use holds between two frames' starts beyond the ticks one frame runs. */
+        long dropped(long from, long to) {
+            long end = serverActive() ? to : Math.min(to, serverEnd);
+            return Math.max(0, end - usingFrom(from) - STALL_PERIODS * maxPeriod);
+        }
+
+        /** What a full frame from {@code from} to {@code to}, not booked yet, leaves out beyond {@link #stalled}. */
+        long droppedBeyondStalls(long from, long to) {
+            return Math.max(0, droppedInFrames + dropped(from, to) - stalled(serverEnd));
         }
 
         /** Whether the server ended the use inside the latest stall. */
@@ -402,6 +428,7 @@ public final class ServerItemUseView {
             slowedAheadOfFlag = false;
             stalledEarlier = 0;
             stallFrom = Long.MIN_VALUE;
+            droppedInFrames = 0;
         }
 
         void endAtLocalStop() {
@@ -452,8 +479,12 @@ public final class ServerItemUseView {
         long lastTickEnd;
         int ticks;
         double caughtUp;
+        final long frame;
+        final double frameDropped;
 
-        LateEnd(Outcome outcome, long at, long period, double due) {
+        LateEnd(Outcome outcome, long at, long period, double due, long frame, double frameDropped) {
+            this.frame = frame;
+            this.frameDropped = frameDropped;
             this.outcome = outcome;
             this.at = at;
             this.period = period;
@@ -478,6 +509,9 @@ public final class ServerItemUseView {
             return new Outcome(outcome.expected() - excluded, outcome.ticks(), outcome.unslowed(), false);
         }
     }
+
+    /** A use that ended in a frame, and the charge that frame dropped if it runs all the ticks it may. */
+    private record FrameEnd(Outcome outcome, double dropped) {}
 
     /** Use flags the server sent and the client has not processed yet. */
     private record SentFlags(int proof, boolean active, boolean offhand, long sentAt) {}
@@ -509,6 +543,7 @@ public final class ServerItemUseView {
     private long itemsMovedAt = Long.MIN_VALUE;
     private DroppedTicks droppedTicks;
     private LateEnd lateEnd;
+    private final List<FrameEnd> frameEnds = new ArrayList<>();
     // A main hand press of this client tick that may have started the paused use.
     private int mainPress;
     private long mainPressAt = Long.MIN_VALUE;
@@ -516,6 +551,11 @@ public final class ServerItemUseView {
     private long answeredAt = Long.MIN_VALUE;
     private long answersFrom = Long.MIN_VALUE;
     private long answeredBefore = Long.MIN_VALUE;
+    // When the client's current frame and the one before it began, and the tick ends of each.
+    private long frameAt = Long.MIN_VALUE;
+    private long frameBefore = Long.MIN_VALUE;
+    private int frameTicks;
+    private int frameBeforeTicks;
     private boolean pendingClear;
     // When the newest entity event 9 was sent.
     private long completionSentAt = Long.MIN_VALUE;
@@ -1087,6 +1127,13 @@ public final class ServerItemUseView {
             answersFrom = now;
         }
         answeredAt = now;
+        if (frameAt == Long.MIN_VALUE || frameTicks > 0) {
+            settleFrameEnds(false);
+            frameBefore = frameAt;
+            frameBeforeTicks = frameTicks;
+            frameAt = now;
+            frameTicks = 0;
+        }
         if (transaction == clearProof) clearProof = NO_PROOF;
         if (!sentFlags.isEmpty()) processSentFlags(transaction, now);
         if (!ended.isEmpty()) acknowledgeEnded(transaction);
@@ -1169,6 +1216,13 @@ public final class ServerItemUseView {
         lastTickEnd = now;
         history[Math.floorMod(tick, HISTORY)] = evidence;
         arrivals[Math.floorMod(tick, ARRIVALS)] = now;
+        if (++frameTicks == STALL_PERIODS
+                && frameBefore != Long.MIN_VALUE
+                && frameBeforeTicks <= STALL_PERIODS) {
+            if (session != null) session.fullFrame(frameBefore, frameAt);
+            for (Session open : ended) open.fullFrame(frameBefore, frameAt);
+            settleFrameEnds(true);
+        }
         chargeWithheldTick(now);
         lateFrameTick(now);
         long waited = waited(previous, now);
@@ -1232,9 +1286,11 @@ public final class ServerItemUseView {
         if (lateEnd == null) return;
         var settled = lateEnd.settled(charge);
         double excluded = lateEnd.outcome.expected() - settled.expected();
+        long frame = lateEnd.frame;
+        double dropped = lateEnd.frameDropped;
         lateEnd = null;
         trace(() -> String.format(Locale.ROOT, "late frame: %.2f caught up behind the use's end", excluded));
-        onFinished.accept(settled);
+        settle(settled, frame, dropped);
     }
 
     private void chargeWithheldTick(long now) {
@@ -1257,6 +1313,9 @@ public final class ServerItemUseView {
         Arrays.fill(emptied, false);
         itemsMovedAt = Long.MIN_VALUE;
         answeredAt = answersFrom = answeredBefore = Long.MIN_VALUE;
+        frameAt = frameBefore = Long.MIN_VALUE;
+        frameTicks = frameBeforeTicks = 0;
+        frameEnds.clear();
         mainPressAt = Long.MIN_VALUE;
         completionSentAt = Long.MIN_VALUE;
         candidates.clear();
@@ -1438,8 +1497,34 @@ public final class ServerItemUseView {
             trace(() -> String.format(Locale.ROOT, "%.3f of the use's unpaid time is not tick aligned", unaligned));
         settleLateEnd();
         var outcome = new Outcome(charged - unaligned, finished.ticks, unslowed, false);
-        if (due > 0 && outcome.debt() > 0) lateEnd = new LateEnd(outcome, at, finished.maxPeriod, due);
-        else onFinished.accept(outcome);
+        double dropped = frameTicks < STALL_PERIODS
+                        && frameBefore != Long.MIN_VALUE
+                        && frameBeforeTicks <= STALL_PERIODS
+                ? finished.droppedBeyondStalls(frameBefore, frameAt) * charge / finished.maxPeriod
+                : 0;
+        if (due > 0 && outcome.debt() > 0) lateEnd = new LateEnd(outcome, at, finished.maxPeriod, due, frameAt, dropped);
+        else settle(outcome, frameAt, dropped);
+    }
+
+    /** {@code dropped} is the charge the frame that began at {@code frame} drops if it runs all the ticks it may. */
+    private void settle(Outcome outcome, long frame, double dropped) {
+        if (dropped <= 0 || outcome.debt() <= 0 || frame != frameAt) {
+            onFinished.accept(outcome);
+            return;
+        }
+        frameEnds.add(new FrameEnd(outcome, dropped));
+        if (frameTicks >= STALL_PERIODS) settleFrameEnds(true);
+    }
+
+    /** The frame of these ends is over, or ran all the ticks it may. */
+    private void settleFrameEnds(boolean full) {
+        if (frameEnds.isEmpty()) return;
+        for (FrameEnd end : frameEnds) {
+            Outcome outcome = end.outcome();
+            double dropped = full ? Math.min(end.dropped(), outcome.debt()) : 0;
+            onFinished.accept(new Outcome(outcome.expected() - dropped, outcome.ticks(), outcome.unslowed(), false));
+        }
+        frameEnds.clear();
     }
 
     private void trace(Supplier<String> message) {
