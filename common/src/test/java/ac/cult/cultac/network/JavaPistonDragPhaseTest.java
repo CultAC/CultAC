@@ -71,6 +71,35 @@ class JavaPistonDragPhaseTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void thePullOfTheSlimeThePlayerStoodInIsNoPhase(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            int base = REGISTRY.with(STICKY_PISTON, "extended", "true");
+            int head = REGISTRY.with(REGISTRY.block("minecraft:piston_head").defaultState(), "facing", "south");
+            f.player.compensatedWorld.updateBlock(PISTON, base);
+            f.player.compensatedWorld.updateBlock(PISTON.relative(Direction.SOUTH), REGISTRY.with(head, "type", "sticky"));
+            f.player.compensatedWorld.updateBlock(
+                    PISTON.relative(Direction.SOUTH).relative(Direction.SOUTH),
+                    REGISTRY.block("minecraft:slime_block").defaultState());
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            // Entity#setPos's float half width leaves the box 1.2E-8 past the slime's face, which AABB#intersects counts.
+            Vec3 in = new Vec3(0.5, FLOOR_Y, PISTON.z() + 2.3);
+            Vec3 away = new Vec3(0.5, FLOOR_Y, 6.5);
+            f.place(away, Vec3.ZERO);
+            f.tick(away, true);
+            JavaPistonSlimeLaunchTest.blockEvent(f, PISTON, 1, SOUTH, base);
+            if (!f.player.compensatedWorld.pistons.reportsAfterBlockEntities()) f.tick(away, true);
+            f.place(in, Vec3.ZERO);
+            var phase = new RecordingPhase(f.player);
+            phase.start();
+            phase.move(in.add(0, 0, -0.51));
+            assertEquals(0, phase.flags);
+        }
+    }
+
     private static final class RecordingPhase extends Phase {
         private int flags;
 

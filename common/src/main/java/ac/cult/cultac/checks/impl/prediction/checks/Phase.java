@@ -21,6 +21,7 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.latency.UnsentSlotStart;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
@@ -249,7 +250,12 @@ public class Phase extends Check implements PostPredictionListener {
      * player inside {@code moving} before the travel. The push ignores the moving blocks that move its way.
      */
     private boolean wasShovedInto(SimpleCollisionBox moving) {
-        SimpleCollisionBox push = player.compensatedWorld.pistons.pushOnLastClientTick(oldBox);
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        // From 26.3 the query leaves out an overlap within the epsilon, which AABB#intersects counts.
+        SimpleCollisionBox push = pistons.pushOnLastClientTick(
+                pistons.reportsAfterBlockEntities()
+                        ? oldBox.copy().expand(SimpleCollisionBox.COLLISION_EPSILON)
+                        : oldBox);
         SimpleCollisionBox reached = new SimpleCollisionBox(
                 oldBox.minX + Math.min(push.minX, 0.0),
                 oldBox.minY + Math.min(push.minY, 0.0),
