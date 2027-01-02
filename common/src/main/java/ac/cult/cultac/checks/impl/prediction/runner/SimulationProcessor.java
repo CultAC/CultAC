@@ -1896,8 +1896,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             return;
         }
         // Player#updatePlayerPose tests the same ClientLevel the player just moved in. A correction can put the
-        // player below a placement whose acknowledgement has not yet removed it from that level.
-        boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
+        // player below a placement whose acknowledgement has not yet removed it from that level. A move that waits for
+        // its correction's answer is judged in neither level, and its pose is the one the next judged move starts with.
+        boolean clientLevel = result.isClientOnlyWorld()
+                || result.isClientLevelEnd()
+                || this.player.getSetbackTeleportUtil().shouldBlockMovement();
         if (clientLevel) this.player.compensatedWorld.setClientOnlyView(true);
         try {
             Vec3 at = new Vec3(this.player.x, this.player.y, this.player.z);

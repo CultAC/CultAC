@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -165,6 +166,36 @@ class ClientOnlyBlockPositionTest {
             assertEquals(fall, simulation.getLastPrediction().getLegacyLikePredictionVector().y, 1.0E-12);
             assertEquals(0, s.flags.getOrDefault("Simulation", 0), s.flags.toString());
             assertEquals(0, s.flags.getOrDefault("VerticalOffset", 0), s.flags.toString());
+        }
+    }
+
+    /** Player#updatePlayerPose runs in the ClientLevel in a tick that waits for a correction as well. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theFirstMoveAfterACorrectionStartsInThePoseTheClientsBlocksLeft(boolean opened) throws Exception {
+        try (var s = new Session(6)) {
+            BlockPos ceiling = new BlockPos(1, FLOOR_Y + 1, 0);
+            s.f.player.compensatedWorld.updateBlock(ceiling, state("stone"));
+            for (int i = 0; i < 3; i++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            s.f.player.sendTransaction();
+            s.f.pongThrough(s.f.player.lastTransactionSent.get());
+            s.settle();
+
+            s.f.player.getSetbackTeleportUtil().executeForceResync("test");
+            if (opened) s.f.player.compensatedWorld.holdClientOnly(ceiling, AIR, 1);
+            s.move(START.add(1, 0, 0), true);
+            s.endTick();
+            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertEquals(state("stone"), s.world(ceiling));
+            assertEquals(opened ? Pose.STANDING : Pose.SWIMMING, s.f.player.pose);
+
+            s.f.input(FORWARD);
+            s.accept();
+            s.move(START.add(0, 0, 0.1F * 0.98F), true);
+            s.endTick();
+            var first = s.f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertFalse(first.isExempt());
+            assertEquals(!opened, first.hasFlag(InputKeys.class), JavaTickFixture.describe(first));
         }
     }
 
