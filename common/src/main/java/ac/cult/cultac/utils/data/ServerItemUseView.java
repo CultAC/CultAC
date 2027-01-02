@@ -96,6 +96,8 @@ public final class ServerItemUseView {
     private static final int MAX_CANDIDATES = 8;
     private static final int MAX_SENT_FLAGS = 32;
     private static final int STALL_PERIODS = 10;
+    /** A server sends the slots a swap changed within its next ticks: a later use is not the swap's. */
+    private static final int SWAP_PERIODS = 10;
 
     /** A finished movement tick's residual input, evaluated at a use slowdown. */
     @FunctionalInterface
@@ -165,7 +167,7 @@ public final class ServerItemUseView {
 
     private static final class Session {
         final boolean offhand;
-        final Profile profile;
+        Profile profile;
         // When the server could first have started; start is rebased once a debt is settled.
         final long begun;
         long start;
@@ -557,6 +559,8 @@ public final class ServerItemUseView {
     private int frameTicks;
     private int frameBeforeTicks;
     private boolean pendingClear;
+    // When the server received the newest hand swap.
+    private long swappedAt = Long.MIN_VALUE;
     // When the newest entity event 9 was sent.
     private long completionSentAt = Long.MIN_VALUE;
     // The newest flag clear the client has not acknowledged yet.
@@ -929,6 +933,7 @@ public final class ServerItemUseView {
     /** SWAP_ITEM_WITH_OFFHAND: the server swaps hands and stops use. */
     public void swapHands(long now) {
         stopAtArrival("swap hands", false, now, false, false);
+        swappedAt = now;
         Arrays.fill(emptied, false);
     }
 
@@ -1077,6 +1082,30 @@ public final class ServerItemUseView {
         boolean disturbed = session.handDisturbed;
         session.handDisturbed = false;
         return disturbed;
+    }
+
+    /**
+     * The server sent the stack a hand swap brought into {@code offhand}'s hand, behind the flag of a use that began
+     * after the swap. That flag found the stack the hand held before on the client, whose use
+     * LivingEntity#updatingUsingItem stops at the next tick, so the client starts this one at the flags resent behind
+     * the slot. Returns whether the server uses that hand.
+     */
+    public boolean serverSentSwappedItem(boolean offhand, Profile profile, String itemKey) {
+        if (session == null
+                || !session.serverActive()
+                || session.offhand != offhand
+                || swappedAt == Long.MIN_VALUE
+                || session.flagSentAt < swappedAt
+                || session.flagSentAt - swappedAt > SWAP_PERIODS * session.maxPeriod) return false;
+        trace(() -> "the server sent the swapped " + itemKey + " it uses: the client starts at the resent flag");
+        session.profile = profile;
+        serverKeepsItem("swapped item sent");
+        session.handDisturbed = false;
+        if (session.awaitingStart()) {
+            session.startProof = NO_PROOF;
+            session.awaitsResentFlag = true;
+        }
+        return true;
     }
 
     /**
@@ -1318,6 +1347,7 @@ public final class ServerItemUseView {
         frameEnds.clear();
         mainPressAt = Long.MIN_VALUE;
         completionSentAt = Long.MIN_VALUE;
+        swappedAt = Long.MIN_VALUE;
         candidates.clear();
         localUse = null;
         session = null;

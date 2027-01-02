@@ -29,6 +29,7 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.LongSupplier;
@@ -61,6 +62,9 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     private float sentTickRate = 20;
     private int evidenceTick = Integer.MIN_VALUE;
     private ServerItemUseView.Evidence evidence;
+    // By Hand#ordinal, the stack a hand swap the server received brought into the hand, until the server sends that
+    // hand's slot. A plugin can cancel the swap, and the hand then keeps its own.
+    private final SimItemStack[] swappedIn = new SimItemStack[HANDS.length];
 
     public ItemUseBurst(CultPlayer player) {
         this(player, System::nanoTime);
@@ -112,19 +116,25 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         } else if (action == PlayerAction.SWAP_ITEM_WITH_OFFHAND && player.gamemode != GameMode.SPECTATOR) {
             // ServerGamePacketListenerImpl#handlePlayerAction ignores spectator swaps.
             view.swapHands(now.getAsLong());
+            SimItemStack main = expectedHandStack(Hand.MAIN_HAND);
+            swappedIn[Hand.MAIN_HAND.ordinal()] = expectedHandStack(Hand.OFF_HAND);
+            swappedIn[Hand.OFF_HAND.ordinal()] = main;
         }
     }
 
     /** A set_carried_item that reaches the server, before {@code serverSelectedSlot} takes it. */
     public void onSetCarriedItem(
             PacketReceiveEvent<ServerboundSetCarriedItem> event, CultPlayer player, ServerboundSetCarriedItem packet) {
-        if (player.usesModernJavaItemUse())
-            view.selectSlot(packet.slot(), player.packetStateData.serverSelectedSlot, now.getAsLong());
+        if (!player.usesModernJavaItemUse()) return;
+        view.selectSlot(packet.slot(), player.packetStateData.serverSelectedSlot, now.getAsLong());
+        swappedIn[Hand.MAIN_HAND.ordinal()] = null;
     }
 
     /** ClientboundSetHeldSlot, at send: the server's own selected slot changed. */
     public void serverHeldSlot(int slot) {
-        if (player.usesModernJavaItemUse()) view.serverSelectSlot(slot, now.getAsLong());
+        if (!player.usesModernJavaItemUse()) return;
+        view.serverSelectSlot(slot, now.getAsLong());
+        swappedIn[Hand.MAIN_HAND.ordinal()] = null;
     }
 
     /** Self DATA_LIVING_ENTITY_FLAGS, at send, with the proof the client processes it at. */
@@ -176,13 +186,26 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     public void serverSlotSent(int storageSlot, SimItemStack item, PacketSendEvent<?> event) {
         if (!player.usesModernJavaItemUse() || item == null) return;
         boolean resync = false;
+        boolean restart = false;
         for (Hand hand : HANDS) {
             if (storageSlot != storageSlot(hand)) continue;
+            SimItemStack swapped = swappedIn[hand.ordinal()];
+            swappedIn[hand.ordinal()] = null;
             if (item.isEmpty())
                 // The client handles the slot before it answers the next ping.
                 view.serverEmptiedHand(hand == Hand.OFF_HAND, player.lastTransactionSent.get() + 1);
             else view.serverFilledHand(hand == Hand.OFF_HAND);
             view.serverSentHand(hand == Hand.OFF_HAND, item.itemKey());
+            if (swapped != null
+                    && !item.isEmpty()
+                    && swapped.itemKey().equals(item.itemKey())
+                    && view.serverSentSwappedItem(
+                            hand == Hand.OFF_HAND,
+                            ServerItemUseView.profile(List.of(item), player.getClientVersion()),
+                            item.itemKey())) {
+                restart = true;
+                continue;
+            }
             String used = view.activeItem(hand == Hand.OFF_HAND);
             if (used == null) continue;
             if (!used.equals(item.itemKey())) {
@@ -193,7 +216,8 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
             boolean clientLost = !used.equals(player.getInventory().getHandItem(hand).itemKey());
             resync |= view.serverReturnedItem("server sent slot " + storageSlot) | clientLost;
         }
-        if (resync) event.getTasksAfterSend().add(player::resyncItemUse);
+        if (restart) event.getTasksAfterSend().add(player::restartItemUse);
+        else if (resync) event.getTasksAfterSend().add(player::resyncItemUse);
     }
 
     /** Entity event 47 or 48, at send: the item in {@code hand} broke. */
@@ -208,7 +232,9 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
 
     /** A container click the server receives. */
     public void clickForwarded() {
-        if (player.usesModernJavaItemUse()) view.itemsMoved(now.getAsLong());
+        if (!player.usesModernJavaItemUse()) return;
+        view.itemsMoved(now.getAsLong());
+        Arrays.fill(swappedIn, null);
     }
 
     /** A click Cult cancelled: the server never saw it, so it cannot have stopped the use. */
@@ -290,6 +316,7 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
 
     public void reset() {
         view.reset();
+        Arrays.fill(swappedIn, null);
         evidence = null;
         evidenceTick = Integer.MIN_VALUE;
     }
@@ -328,6 +355,11 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         var stacks = new ArrayList<SimItemStack>(captured);
         stacks.add(serverHandStack(offhand ? Hand.OFF_HAND : Hand.MAIN_HAND));
         return ServerItemUseView.profile(stacks, player.getClientVersion());
+    }
+
+    private SimItemStack expectedHandStack(Hand hand) {
+        SimItemStack swapped = swappedIn[hand.ordinal()];
+        return swapped == null ? serverHandStack(hand) : swapped;
     }
 
     /** The stack the server most likely holds in a hand; it only chooses the use's effects. */
