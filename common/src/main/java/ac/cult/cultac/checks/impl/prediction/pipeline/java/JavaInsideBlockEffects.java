@@ -6,9 +6,12 @@ import ac.cult.blocksim.data.BlockTags;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.SwimSpaceShift;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -295,11 +298,27 @@ public final class JavaInsideBlockEffects {
                 || (context.getVehicle() == null
                         ? context.isSneaking()
                         : (context.getVehicle().actionSharedFlags & 2) != 0)
-                || !JavaFallDistance.collidesBelow(attemptedMovement(result).y, moved)) return velocity;
+                || !JavaFallDistance.collidesBelow(requestedY(player, result, moved), moved)) return velocity;
         double absDeltaY = Math.abs(velocity.y);
         if (absDeltaY >= 0.1) return velocity;
         double scale = 0.4 + absDeltaY * 0.2;
         return velocity.multiply(scale, 1.0, scale);
+    }
+
+    /**
+     * The y Entity#move requests. LivingEntity#aiStep adds no jumpInLiquid without the jump key, so the delta of a client
+     * that reports none holds no part of {@link SwimSpaceShift}'s rise, and a floor under it is a collision below.
+     */
+    private static double requestedY(CultPlayer player, PredictionResult result, JavaFallDistance.Moved moved) {
+        var trace = result.getValidMovements().getClosestTrace();
+        if (trace.preCollisionMovement() instanceof PredVector requested
+                && requested.hasReason(SwimSpaceShift.REASON)
+                && VelocityTransformer.reportsJumping(player, result.getSimulationContext())
+                && !player.packetStateData.knownInput.jump()
+                && moved.movement().y <= 0.0D
+                // LivingEntity#aiStep zeroes a smaller y before the move.
+                && trace.preCollisionVelocity().y <= -0.003D) return trace.preCollisionVelocity().y;
+        return attemptedMovement(result).y;
     }
 
     /**
