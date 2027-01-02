@@ -61,6 +61,10 @@ public final class TravelVelocityTransformer {
         }
 
         DesyncStatus carriedInWater = result.getSneakEdgeInWater();
+        SneakEdgeBackoff.OpenWaterCarries openWater = result.getSneakEdgeOpenWater();
+        boolean wetCarry = openWater != null && openWater.wet().contains(playerVelocity);
+        boolean dryCarry = openWater != null && openWater.dry().contains(playerVelocity);
+        if (wetCarry != dryCarry) carriedInWater = DesyncStatus.fromBoolean(wetCarry);
         List<Boolean> inWaterStates = (carriedInWater != null
                         ? carriedInWater
                         : result.getSimulationContext().getWorldData().getInWater())
@@ -70,6 +74,7 @@ public final class TravelVelocityTransformer {
 
         for (int waterIndex = 0, waterSize = inWaterStates.size(); waterIndex < waterSize; waterIndex++) {
             boolean inWater = inWaterStates.get(waterIndex);
+            int travelled = frictions.size();
             for (int lavaIndex = 0, lavaSize = inLavaStates.size(); lavaIndex < lavaSize; lavaIndex++) {
                 boolean inLava = inLavaStates.get(lavaIndex);
                 Vec3 movedVelocity = playerVelocity;
@@ -108,6 +113,9 @@ public final class TravelVelocityTransformer {
                         inWater,
                         inLava,
                         frictions);
+            }
+            if (inWater ? wetCarry : dryCarry) {
+                openWater.nextStarts(inWater).addAll(frictions.subList(travelled, frictions.size()));
             }
         }
 
