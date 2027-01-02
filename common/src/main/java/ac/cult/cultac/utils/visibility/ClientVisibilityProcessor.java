@@ -88,8 +88,13 @@ public final class ClientVisibilityProcessor extends CultProcessor
         return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
     }
 
+    /** The outline at {@code position}, with that of the block a client that refused its last placement there holds. */
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
-        return inClientLevel(() -> visibility.outlineBoxes(position));
+        var world = player.compensatedWorld;
+        List<SimpleCollisionBox> boxes = inClientLevel(() -> visibility.outlineBoxes(position));
+        if (!world.mayRefuseUnlitCrops()) return boxes;
+        boxes.addAll(world.withoutUnlitCrops(() -> inClientLevel(() -> visibility.outlineBoxes(position))));
+        return boxes;
     }
 
     /**
