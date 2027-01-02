@@ -279,7 +279,10 @@ public class CompensatedWorld {
     }
 
     public static final class CachedChunk {
-        private final CachedSection[] sections;
+        private CachedSection[] sections;
+        /** Whether other players' columns hold {@link #sections}, which are then never written. */
+        private boolean sectionsShared;
+
         private final int transaction;
         private int loadedTransaction;
         private MotionHeightmap motionHeightmap;
@@ -477,7 +480,7 @@ public class CompensatedWorld {
             CachedSection section = sections[sectionIndex];
             if (section == null) {
                 section = CachedSection.createAirSection();
-                sections[sectionIndex] = section;
+                ownSections()[sectionIndex] = section;
             }
             return section;
         }
@@ -495,10 +498,29 @@ public class CompensatedWorld {
             if (sectionIndex < 0 || sectionIndex >= sections.length) {
                 return;
             }
-            sections[sectionIndex] = section;
+            ownSections()[sectionIndex] = section;
+        }
+
+        /** {@link #sections}, held by this column alone. */
+        private CachedSection[] ownSections() {
+            if (sectionsShared) {
+                sections = sections.clone();
+                sectionsShared = false;
+            }
+            return sections;
+        }
+
+        /** Holds the arrays other players hold of this landed column where theirs say the same. */
+        private void shareArrays(String dimension, int chunkX, int chunkZ) {
+            sections = SectionPoolRegistry.sharedSections(dimension, chunkX, chunkZ, sections);
+            sectionsShared = true;
+            if (biomeSections == null) return;
+            for (PalettedSection section : biomeSections) if (!section.isImmutableBiome()) return;
+            biomeSections = SectionPoolRegistry.sharedBiomes(dimension, chunkX, chunkZ, biomeSections);
         }
 
         public void mergeSections(CachedSection[] toMerge) {
+            CachedSection[] sections = ownSections();
             for (int i = 0; i < Math.min(sections.length, toMerge.length); i++) {
                 if (toMerge[i] != null) sections[i] = toMerge[i];
             }
@@ -2124,7 +2146,10 @@ public class CompensatedWorld {
     public void applyClientMotionHeightmap(String dimension, int x, int z, long[] received) {
         if (!dimension.equals(visibleDimension) || !dimension.equals(dimensionForChunk(x, z))) return;
         var chunk = getChunk(x, z);
-        if (chunk != null && !chunk.motionHeightmap().load(received))
+        if (chunk == null) return;
+        if (chunk.motionHeightmap().fits(received))
+            chunk.motionHeightmap.share(SectionPoolRegistry.sharedHeights(dimension, x, z, received));
+        else
             chunk.motionHeightmap.prime(chunk.heightmapScanHeight(), chunk::stateAtIndex, motionBlockingPredicate());
     }
 
@@ -3765,6 +3790,7 @@ public class CompensatedWorld {
 
             sectionPoolLeases.retain(dimension, chunkX, chunkZ, chunk.sectionCount());
             internChunkSections(chunk, dimension, chunkX, chunkZ);
+            chunk.shareArrays(dimension, chunkX, chunkZ);
             removePendingReinternSections(chunkX, chunkZ);
             previous = chunks.put(chunkPosition, chunk);
             chunksChanged();
@@ -3835,7 +3861,7 @@ public class CompensatedWorld {
     }
 
     private void internChunkSections(CachedChunk chunk, String dimension, int chunkX, int chunkZ) {
-        internChunkSections(chunk.sections, dimension, chunkX, chunkZ);
+        internChunkSections(chunk.ownSections(), dimension, chunkX, chunkZ);
     }
 
     private SectionPool[] internPoolScratch;
