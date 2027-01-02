@@ -2181,8 +2181,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void recordRideTick() {
         this.rideTicked =
                 !this.player.isBedrockMovement() && this.player.compensatedEntities.playerEntity.getRiding() != null;
-        // LivingEntity#isVisuallySwimming: the FALL_FLYING pose of a glide the server ended crawls until this tick's end.
-        this.lastRideInputSlow = this.rideTicked && this.player.pose == Pose.FALL_FLYING && !this.player.isGliding
+        // LivingEntity#isVisuallySwimming: a crawl, and the FALL_FLYING pose of a glide the server ended, last until this
+        // tick's end.
+        boolean crawls = this.player.pose == Pose.SWIMMING
+                || this.player.pose == Pose.FALL_FLYING && !this.player.isGliding;
+        this.lastRideInputSlow = this.rideTicked && crawls
                 ? (float) this.player.compensatedEntities.getSelf().sneakingSpeed.value()
                 : 1.0F;
         if (!this.rideTicked) {
