@@ -677,13 +677,20 @@ public final class ClientVisibility {
         return result;
     }
 
+    /** {@link #pickedOutline}, or the whole cell for a block without an outline. */
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
+        List<SimpleCollisionBox> boxes = pickedOutline(position);
+        if (boxes.isEmpty()) boxes.add(new SimpleCollisionBox(position));
+        return boxes;
+    }
+
+    /** The outline this tick's selections clipped at {@code position}; none for a block without one. */
+    public List<SimpleCollisionBox> pickedOutline(BlockPos position) {
         List<SimpleCollisionBox> boxes = new ArrayList<>();
         if (selections.isEmpty()) boxes.addAll(selectionBoxes(position));
         for (Selection selection : selections)
             boxes.addAll(player.compensatedWorld.withSelectionHeldItemKey(
                     selection.heldItem(), () -> selectionBoxes(position)));
-        if (boxes.isEmpty()) boxes.add(new SimpleCollisionBox(position));
         return boxes;
     }
 

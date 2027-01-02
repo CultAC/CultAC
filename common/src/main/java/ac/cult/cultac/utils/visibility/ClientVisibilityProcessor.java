@@ -93,8 +93,13 @@ public final class ClientVisibilityProcessor extends CultProcessor
         var world = player.compensatedWorld;
         List<SimpleCollisionBox> boxes = inClientLevel(() -> visibility.outlineBoxes(position));
         if (!world.mayRefuseUnlitCrops()) return boxes;
-        boxes.addAll(world.withoutUnlitCrops(() -> inClientLevel(() -> visibility.outlineBoxes(position))));
+        boxes.addAll(world.withoutUnlitCrops(() -> pickedOutline(position)));
         return boxes;
+    }
+
+    /** The outline the pick of this tick clipped at {@code position}, before the tick's own uses and digs changed it. */
+    public List<SimpleCollisionBox> pickedOutline(BlockPos position) {
+        return inClientLevel(() -> visibility.pickedOutline(position));
     }
 
     /**
