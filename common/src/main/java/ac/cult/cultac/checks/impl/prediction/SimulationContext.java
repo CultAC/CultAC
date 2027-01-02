@@ -876,6 +876,7 @@ public class SimulationContext implements DebugText.Recordable {
     public void appendTo(DebugText.Builder sb) {
         sb.append("SimulationContext(itemUse=").append(itemUse);
         sb.append(", riderInputItemUse=").append(riderInputItemUse);
+        sb.append(", riderInputSlow=").append(riderInputSlow);
         sb.append(", serverUseTracked=").append(serverUseTracked);
         sb.append(", start=").append(start);
         sb.append(", end=").append(end);
