@@ -285,6 +285,18 @@ public interface WireValueDecoder extends AutoCloseable {
         public byte[] data() {
             return data == null ? null : data.clone();
         }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof RegistryEntry entry
+                    && name.equals(entry.name)
+                    && Arrays.equals(data, entry.data);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * name.hashCode() + Arrays.hashCode(data);
+        }
     }
 
     record RegistryValues(String registry, List<RegistryEntry> entries) {

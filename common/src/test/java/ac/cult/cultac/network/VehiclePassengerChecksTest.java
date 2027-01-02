@@ -47,6 +47,27 @@ class VehiclePassengerChecksTest {
         assertEquals(0, ridesSendingOnlyRot(EntityTypeIds.LLAMA));
     }
 
+    /** ClientLevel#tickPassenger never reaches LocalPlayer#tick below a root in a chunk the client has not loaded. */
+    @Test
+    void aPassengerWhoseVehicleLeftTheLoadedChunksOwesNoPosition() throws Exception {
+        assertEquals(0, silentRide(new Vec3(2000.5D, FLOOR_Y, .5D)));
+        assertEquals(1, silentRide(SEAT));
+    }
+
+    private static double silentRide(Vec3 vehicle) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(SEAT, Vec3.ZERO);
+            f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.ARMOR_STAND, vehicle, 0, 0, 0);
+            f.setPassengers(VEHICLE, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            for (int tick = 0; tick < 21; tick++) f.tickEnd();
+            pongAfterTwoSeconds(f, check);
+            return check.violations;
+        }
+    }
+
     private static double ridesSendingOnlyRot(int mount) throws Exception {
         try (var f = ride(mount)) {
             f.player.compensatedEntities.updateEntityEquipment(

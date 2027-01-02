@@ -60,6 +60,7 @@ public final class ClientWorldRegistries {
 
     private static final class ModelDefaults {
         static final Data VALUE = load();
+        static final Contents CONTENTS = derive(VALUE);
 
         private static Data load() {
             var defaults = ClientWorldDefaults.defaults();
@@ -86,11 +87,8 @@ public final class ClientWorldRegistries {
         final Map<String, JsonElement> definitions;
         Map<String, List<String>> tags;
 
-        TimelineGeneration(List<Definition> entries, Map<String, List<String>> tags) {
-            var values = new HashMap<String, JsonElement>();
-            entries.forEach(entry ->
-                    values.put(entry.key(), JsonParser.parseString(entry.value().json())));
-            definitions = Map.copyOf(values);
+        TimelineGeneration(Map<String, JsonElement> definitions, Map<String, List<String>> tags) {
+            this.definitions = definitions;
             this.tags = tags;
         }
 
@@ -114,8 +112,22 @@ public final class ClientWorldRegistries {
         }
     }
 
+    private record ContentsKey(
+            SharedValue.Instance<Data> defaults,
+            ProtocolVersion source,
+            Map<String, List<RegistryEntry>> received,
+            Map<String, RegistryTags.Payload> tags) {}
+
+    /** Immutable definitions and the values derived from them. */
+    private record Contents(
+            Data data,
+            Map<String, JsonElement> timelines,
+            Map<String, PaintingSize> paintings,
+            String initialPainting) {}
+
     private final Data defaults;
     private final ClientWorldView view;
+    private SharedValue<ContentsKey, Contents> contents;
     private Data data;
     private TimelineGeneration timelines;
     private Map<String, PaintingSize> paintings;
@@ -137,7 +149,7 @@ public final class ClientWorldRegistries {
     public ClientWorldRegistries(Data defaults, ClientWorldView view) {
         this.defaults = defaults;
         this.view = view;
-        publish(derive(defaults));
+        publish(unshared(defaults));
     }
 
     public Data snapshot() {
@@ -169,7 +181,11 @@ public final class ClientWorldRegistries {
 
     /** One generation's definitions and tags with the values derived from them; publishing cannot fail. */
     record Generation(
-            Data data, TimelineGeneration timelines, Map<String, PaintingSize> paintings, String initialPainting) {}
+            Data data,
+            TimelineGeneration timelines,
+            Map<String, PaintingSize> paintings,
+            String initialPainting,
+            SharedValue<ContentsKey, Contents> contents) {}
 
     /** Called at finish_configuration, after split packets have been collected in ID order. */
     public void finish(
@@ -186,55 +202,71 @@ public final class ClientWorldRegistries {
             ProtocolVersion source,
             Map<String, RegistryTags.Payload> tags,
             boolean contentsReceived) {
-        if (!source.isModel() && !contentsReceived) {
+        if (!contentsReceived) {
             // RegistryDataCollector.loadOnlyTags keeps the registries and replaces only the supplied tag sets.
             var next = data;
             for (var entry : tags.entrySet())
                 if (REGISTRIES.contains(entry.getKey())) next = withTags(next, entry.getKey(), entry.getValue());
-            return new Generation(next, timelines, paintings, initialPainting);
+            return new Generation(next, timelines, paintings, initialPainting, contents);
         }
-        var generation = new Generation(data, timelines, paintings, initialPainting);
-        if (!source.isModel() || contentsReceived) {
-            var registries = new HashMap<String, List<Definition>>();
-            for (String registry : REGISTRIES) {
-                var entries = received.get(registry);
-                List<Definition> values;
-                if (source.isModel())
-                    values = entries == null
-                            ? List.of()
-                            : entries.stream()
-                                    .map(entry -> decode(registry, entry, source))
-                                    .toList();
-                else values = older(registry, entries, source);
-                registries.put(registry, values);
-            }
-            generation = derive(new Data(registries, source.isModel() ? Map.of() : olderTags(received)));
-            var paintings = received.get(PAINTINGS);
-            // Painting.defineSynchedData reads the client's first received variant.
-            if (!source.isModel()
-                    && paintings != null
-                    && !paintings.isEmpty()
-                    && generation
-                            .paintings()
-                            .containsKey(
-                                    HolderSets.identifier(paintings.getFirst().name())))
-                generation = new Generation(
-                        generation.data(),
-                        generation.timelines(),
-                        generation.paintings(),
-                        paintings.getFirst().name());
+        var worldEntries = new HashMap<>(received);
+        worldEntries.keySet().retainAll(REGISTRIES);
+        var worldTags = new HashMap<String, RegistryTags.Payload>();
+        for (String registry : REGISTRIES) {
+            var payload = tags.get(registry);
+            if (payload != null && !payload.isEmpty()) worldTags.put(registry, SharedValue.received(payload));
         }
-        var next = generation.data();
-        for (var entry : tags.entrySet()) {
-            var payload = entry.getValue();
-            if ((source.isModel() ? !contentsReceived || !payload.isEmpty() : !payload.isEmpty())
-                    && REGISTRIES.contains(entry.getKey())) next = withTags(next, entry.getKey(), payload);
+        var shared = SharedValue.of(
+                new ContentsKey(
+                        new SharedValue.Instance<>(defaults), source, Map.copyOf(worldEntries), Map.copyOf(worldTags)),
+                ClientWorldRegistries::contents);
+        var value = shared.get();
+        return new Generation(
+                value.data(),
+                new TimelineGeneration(value.timelines(), value.data().tags().getOrDefault(TIMELINES, Map.of())),
+                value.paintings(),
+                value.initialPainting(),
+                shared);
+    }
+
+    private static Contents contents(ContentsKey key) {
+        var defaults = key.defaults().value();
+        var received = key.received();
+        var source = key.source();
+        var registries = new HashMap<String, List<Definition>>();
+        for (String registry : REGISTRIES) {
+            var entries = received.get(registry);
+            List<Definition> values;
+            if (source.isModel())
+                values = entries == null
+                        ? List.of()
+                        : entries.stream()
+                                .map(entry -> decode(registry, entry, source))
+                                .toList();
+            else values = older(defaults, registry, entries, source);
+            registries.put(registry, values);
         }
-        return new Generation(next, generation.timelines(), generation.paintings(), generation.initialPainting());
+        var data = new Data(registries, source.isModel() ? Map.of() : olderTags(defaults, received));
+        for (var entry : key.tags().entrySet()) data = withTags(data, entry.getKey(), entry.getValue());
+        var derived = derive(data);
+        var paintings = received.get(PAINTINGS);
+        // Painting.defineSynchedData reads the client's first received variant.
+        if (!source.isModel()
+                && paintings != null
+                && !paintings.isEmpty()
+                && derived.paintings()
+                        .containsKey(HolderSets.identifier(paintings.getFirst().name())))
+            return new Contents(
+                    data,
+                    derived.timelines(),
+                    derived.paintings(),
+                    paintings.getFirst().name());
+        return derived;
     }
 
     /** Model defaults; a dynamic family whose contents arrived starts untagged, as the client's fresh registry. */
-    private Map<String, Map<String, List<String>>> olderTags(Map<String, List<RegistryEntry>> received) {
+    private static Map<String, Map<String, List<String>>> olderTags(
+            Data defaults, Map<String, List<RegistryEntry>> received) {
         var tags = new HashMap<>(defaults.tags());
         for (String registry : OLDER_RETAINED) if (received.containsKey(registry)) tags.put(registry, Map.of());
         return tags;
@@ -246,6 +278,7 @@ public final class ClientWorldRegistries {
         timelines.tags = data.tags().getOrDefault(TIMELINES, Map.of());
         paintings = generation.paintings();
         initialPainting = generation.initialPainting();
+        contents = generation.contents();
         lastEnvironment = null;
     }
 
@@ -266,14 +299,15 @@ public final class ClientWorldRegistries {
                             .toList());
             data = new Data(registries, defaults.tags());
         }
-        publish(derive(data));
+        publish(unshared(data));
     }
 
     /**
      * An older connection's published generation: received dimensions, otherwise model defaults followed by
      * {@link #olderAppended} entries. A tags-only configuration passes the retained received generation.
      */
-    private List<Definition> older(String registry, List<RegistryEntry> entries, ProtocolVersion source) {
+    private static List<Definition> older(
+            Data defaults, String registry, List<RegistryEntry> entries, ProtocolVersion source) {
         if (registry.equals(DIMENSIONS))
             return entries == null
                     ? defaults.registries().get(registry)
@@ -321,9 +355,20 @@ public final class ClientWorldRegistries {
         return new Definition(entry.name(), new ClientWorldDefaults.Entry(nbt, encoded));
     }
 
-    private static Generation derive(Data next) {
-        var timelines = new TimelineGeneration(
-                next.registries().get(TIMELINES), next.tags().getOrDefault(TIMELINES, Map.of()));
+    private static Generation unshared(Data data) {
+        var value = data == modelDefaults() ? ModelDefaults.CONTENTS : derive(data);
+        return new Generation(
+                data,
+                new TimelineGeneration(value.timelines(), data.tags().getOrDefault(TIMELINES, Map.of())),
+                value.paintings(),
+                value.initialPainting(),
+                null);
+    }
+
+    private static Contents derive(Data next) {
+        var timelines = new HashMap<String, JsonElement>();
+        for (var entry : next.registries().get(TIMELINES))
+            timelines.put(entry.key(), JsonParser.parseString(entry.value().json()));
         var sizes = new HashMap<String, PaintingSize>();
         for (var entry : next.registries().getOrDefault(PAINTINGS, List.of())) {
             var fields = entry.value().data().values();
@@ -334,9 +379,9 @@ public final class ClientWorldRegistries {
                             ((NbtValue.Numeric) fields.get("height")).value().intValue()));
         }
         var variants = next.registries().getOrDefault(PAINTINGS, List.of());
-        return new Generation(
+        return new Contents(
                 next,
-                timelines,
+                Map.copyOf(timelines),
                 Map.copyOf(sizes),
                 variants.isEmpty() ? null : variants.getFirst().key());
     }

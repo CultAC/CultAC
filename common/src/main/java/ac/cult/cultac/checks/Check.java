@@ -85,7 +85,7 @@ public class Check extends CultProcessor implements AbstractCheck {
     private final boolean readsRide;
 
     @Getter(AccessLevel.NONE)
-    private final boolean runsInLobby;
+    private final @Nullable RunsInLobby runsInLobby;
 
     /** config.yml's {@value #SKIP_UNHELD_KEY}: a check no punishments.yml group holds stops running and recording. */
     @Getter(AccessLevel.NONE)
@@ -132,7 +132,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
         this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
-        this.runsInLobby = getClass().isAnnotationPresent(RunsInLobby.class);
+        this.runsInLobby = getClass().getAnnotation(RunsInLobby.class);
 
         reload();
     }
@@ -153,7 +153,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
         this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
-        this.runsInLobby = getClass().isAnnotationPresent(RunsInLobby.class);
+        this.runsInLobby = getClass().getAnnotation(RunsInLobby.class);
 
         reload();
     }
@@ -235,7 +235,7 @@ public class Check extends CultProcessor implements AbstractCheck {
      * ran there missed packets. On the player's packet owner.
      */
     public final void serverLeft(boolean modelStopped) {
-        if (runs && (modelStopped || !runsInLobby)) onResume();
+        if (runs && (modelStopped || runsInLobby == null)) onResume();
     }
 
     /** Whether punishments.yml lets the check record flags: a group holds it, or {@value #SKIP_UNHELD_KEY} is off. */
@@ -308,12 +308,16 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     /** Whether the server's companion turned CultAC's checks off for the player, and with them this one. */
     private boolean stoppedByServer() {
-        return !runsInLobby && (player.inLobby() || player.serverChecksOff());
+        return !runsWithChecksOff() && (player.inLobby() || player.serverChecksOff());
+    }
+
+    private boolean runsWithChecksOff() {
+        return runsInLobby != null && !(runsInLobby.readsModel() && player.inLobby());
     }
 
     /** Whether the check leaves the player's packets alone: a {@link RunsInLobby} one acts where others observe. */
     private boolean observes() {
-        return runsInLobby ? player.isSetToObserve() : player.isObserveOnly();
+        return runsWithChecksOff() ? player.isSetToObserve() : player.isObserveOnly();
     }
 
     /** Whether the check reads the player's ride, which goes over a display nothing tracks: see {@link ReadsRide}. */
