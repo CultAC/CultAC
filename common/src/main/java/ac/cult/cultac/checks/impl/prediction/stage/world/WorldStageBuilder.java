@@ -16,6 +16,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext.HardCollidingEntityCollision;
 import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
@@ -87,6 +88,9 @@ public class WorldStageBuilder {
     private final SimpleCollisionBox maxFluidBox = new SimpleCollisionBox();
     private final SimpleCollisionBox extentBox = new SimpleCollisionBox();
     private final SimpleCollisionBox poseFluidBox = new SimpleCollisionBox();
+    /** A vehicle's travel in one tick at most, with the two boxes. */
+    private static final double RIDER_SEARCH = 6.0D;
+
     private final SimpleCollisionBox sweepFromBox = new SimpleCollisionBox();
     private final SimpleCollisionBox sweepToBox = new SimpleCollisionBox();
     private final SimpleCollisionBox sweptBox = new SimpleCollisionBox();
@@ -231,6 +235,12 @@ public class WorldStageBuilder {
             climbingAtStart = DesyncStatus.FALSE;
             climbing = DesyncStatus.FALSE;
         }
+        // Player#onClimbable is false in flight. LivingEntity#handleRelativeFrictionAndCalculateMovement climbs out of
+        // powder snow without asking it.
+        if (player.isFlying && simulationContext.getVehicle() == null && !player.isBedrockMovement()) {
+            climbingAtStart = DesyncStatus.FALSE;
+            if (climbing == DesyncStatus.TRUE) climbing = DesyncStatus.FALSE;
+        }
 
         MainSupportingBlockData mainSupportingBlockData = findMainSupportingBlockPos(
                 player,
@@ -244,7 +254,13 @@ public class WorldStageBuilder {
         int numColliding = getNumEntitiesCollidingWith(player, simulationContext);
         SpinTarget spinTarget = spinTarget(player, simulationContext);
         CarriedPush carriedPush = player.checkManager.getSimulationProcessor().getCarriedPush();
-        int numCarriedPushing = pushersFromLastTick(simulationContext, lastPrediction, !carriedPush.isZero());
+        SimulationProcessor.RiderPushes riderPushes =
+                simulationContext.getVehicle() != null || carriedPush.isZero()
+                        ? null
+                        : player.checkManager.getSimulationProcessor().getRiderPushes();
+        int numCarriedPushing = riderPushes != null
+                ? riderPushes.pushers()
+                : pushersFromLastTick(simulationContext, lastPrediction, !carriedPush.isZero());
         boolean pushable =
                 player.isBedrockMovement() || !simulationContext.getEntities().selfCertainlyUnpushable();
         int numPushing = (pushable ? collidingTickingBeforePlayer : 0) + numCarriedPushing;
@@ -252,7 +268,12 @@ public class WorldStageBuilder {
         if (numCarriedPushing > 0) {
             entityPushes = sum(
                     entityPushes,
-                    lastPrediction.getSimulationContext().getWorldData().getEntityPushesAfterPlayer());
+                    riderPushes != null
+                            ? riderPushes.pushes()
+                            : lastPrediction
+                                    .getSimulationContext()
+                                    .getWorldData()
+                                    .getEntityPushesAfterPlayer());
         }
         int onBlock = BlockProperties.getOnPos(player, mainSupportingBlockData, to);
 
@@ -401,7 +422,7 @@ public class WorldStageBuilder {
             desyncLastOnGround = DesyncStatus.UNKNOWN;
         }
 
-        SimpleCollisionBox fishingRodPulls = findFishingRodPullsBox(player);
+        SimpleCollisionBox fishingRodPulls = findFishingRodPullsBox(player, simulationContext.getVehicle());
 
         // Negative jump boost breaks onGround optimization
         boolean hasNegativeJumpBoost =
@@ -777,6 +798,12 @@ public class WorldStageBuilder {
             return false;
         });
 
+        if ((state.isInWater() || state.isInLava()) && player.compensatedWorld.mayMissFluidColumn(box)) {
+            state.setWaterTimingUncertain(state.isWaterTimingUncertain() || state.isInWater());
+            state.setWaterUntimed(state.isWaterUntimed() || state.isInWater());
+            state.setInSettledWater(false);
+            state.setLavaTimingUncertain(state.isLavaTimingUncertain() || state.isInLava());
+        }
         return state;
     }
 
@@ -1320,6 +1347,90 @@ public class WorldStageBuilder {
         }
     }
 
+    /**
+     * Collects in {@code riders} the boxes the untracked riders that tick after the player's vehicle push from this
+     * tick. Call it before the entities step, as in {@link #recountTickingAfterPlayer}.
+     */
+    public void findRidersTickingAfterRide(CultPlayer player, List<PacketEntity> riders, List<SimpleCollisionBox> boxes) {
+        CompensatedEntities entities = player.compensatedEntities;
+        PacketEntity rootOfSelf = entities.rootOfSelf();
+        PacketEntity selfRidingRoot = entities.selfRidingRoot();
+        PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
+        long rideOrder = entities.clientTickOrder(entities.getSelf());
+        SimpleCollisionBox near = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                        pusherContactBox, player.x, player.y, player.z, 0.6f, 1.8f)
+                .expand(RIDER_SEARCH);
+        List<PacketEntity> candidates = entities.pushOrCollideCandidates();
+        for (int i = 0; i < candidates.size(); i++) {
+            PacketEntity entity = candidates.get(i);
+            if (entities.clientTickOrder(entity) < rideOrder
+                    || !entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) continue;
+            SimpleCollisionBox box = collidingPusherBox(
+                    player,
+                    entities,
+                    entity,
+                    rootOfSelf,
+                    selfRidingRoot,
+                    serverVehicleRoot,
+                    near,
+                    entityBoundsBox,
+                    entityScratchBox,
+                    false);
+            if (box == null) continue;
+            riders.add(entity);
+            boxes.add(box.copy());
+        }
+    }
+
+    /**
+     * The Entity#push calls of the entities that tick after the player's vehicle on the player in {@code seat}, where
+     * Entity#positionRider put it. Entity#rideTick has zeroed the delta movement they add to, and LivingEntity#isPushable
+     * does not ask for a vehicle.
+     */
+    public SimulationProcessor.RiderPushes pushesAfterRide(
+            CultPlayer player, Vec3 seat, List<PacketEntity> riders, List<SimpleCollisionBox> riderBoxes) {
+        CompensatedEntities entities = player.compensatedEntities;
+        if (entities.selfCertainlyUnpushable()) return SimulationProcessor.RiderPushes.NONE;
+        float scale = player.getScale();
+        SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                sweptBox, seat.x, seat.y, seat.z, 0.6f * scale, 1.8f * scale);
+        SimpleCollisionBox contact = pusherContactBox(body, pusherContactBox);
+        PacketEntity rootOfSelf = entities.rootOfSelf();
+        PacketEntity selfRidingRoot = entities.selfRidingRoot();
+        PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
+        long rideOrder = entities.clientTickOrder(entities.getSelf());
+        int pushers = 0;
+        SimpleCollisionBox pushes = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
+        for (int i = 0; i < riders.size(); i++) {
+            if (!contact.isCollided(riderBoxes.get(i))) continue;
+            pushers++;
+            addPushRange(player, riders.get(i), riderBoxes.get(i), seat.x, seat.z, pushes);
+        }
+        List<PacketEntity> candidates = entities.pushOrCollideCandidates();
+        for (int i = 0; i < candidates.size(); i++) {
+            PacketEntity entity = candidates.get(i);
+            if (entities.clientTickOrder(entity) < rideOrder
+                    || entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) continue;
+            SimpleCollisionBox box = collidingPusherBox(
+                    player,
+                    entities,
+                    entity,
+                    rootOfSelf,
+                    selfRidingRoot,
+                    serverVehicleRoot,
+                    contact,
+                    entityBoundsBox,
+                    entityScratchBox,
+                    false);
+            if (box == null || !pushesPlayer(entity, box, body)) continue;
+            pushers++;
+            addPushRange(player, entity, box, seat.x, seat.z, pushes);
+        }
+        return pushers == 0
+                ? SimulationProcessor.RiderPushes.NONE
+                : new SimulationProcessor.RiderPushes(pushers, pushes);
+    }
+
     /** Adds the range of the Entity#push of {@code entity} within {@code box} on a player at {@code x}, {@code z}. */
     private static void addPushRange(
             CultPlayer player,
@@ -1705,17 +1816,18 @@ public class WorldStageBuilder {
         return primary != null ? primary : swept;
     }
 
-    private SimpleCollisionBox findFishingRodPullsBox(CultPlayer player) {
-        if (player.compensatedEntities.fishingRodPulls.isEmpty()) return null;
-
-        SimpleCollisionBox fishingRodPulls = new SimpleCollisionBox();
+    private SimpleCollisionBox findFishingRodPullsBox(CultPlayer player, PacketEntity vehicle) {
+        SimpleCollisionBox fishingRodPulls = null;
         for (FishingRodPull pull : player.compensatedEntities.fishingRodPulls) {
+            if (pull.vehicle() != vehicle) continue;
+            if (fishingRodPulls == null) fishingRodPulls = new SimpleCollisionBox();
+            double height = vehicle == null ? 1.8D : BoundingBoxSize.getHeight(player, vehicle);
             SimpleCollisionBox pullTo = pull.owner();
             SimpleCollisionBox hook = pull.hookPositions();
             Vec3 hookedFeet = pull.hookedFeet() != null
                     ? pull.hookedFeet()
                     : new Vec3(player.lastX, player.lastY, player.lastZ);
-            Vector3dm pullOrigin = new Vector3dm(hookedFeet.x, hookedFeet.y + 0.8 * 1.8, hookedFeet.z);
+            Vector3dm pullOrigin = new Vector3dm(hookedFeet.x, hookedFeet.y + 0.8 * height, hookedFeet.z);
 
             Vector3dm diff = new Vector3dm(pullTo.minX, pullTo.minY, pullTo.minZ)
                     .subtract(hook == null ? pullOrigin : new Vector3dm(hook.maxX, hook.maxY, hook.maxZ))

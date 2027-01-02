@@ -71,6 +71,17 @@ class JavaPistonSneakCarryTest {
         }
     }
 
+    /** Entity#collide gathers the sweep through the reach of the keys, past what the carried velocity reaches. */
+    @Test
+    void aSweepOnlyTheKeysReachLeavesTheOtherSideUncollided() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            fire(f, RIGHT_SHIFT, -0.33);
+            PredictionResult away = f.tick(new Vec3(-0.33 + SNEAK_RIGHT * 0.1F, FLOOR_Y, 0.5), true);
+            assertExact(away);
+            assertFalse(away.getCollideAxisData().getX().isLikelyCollide(), describe(away));
+        }
+    }
+
     @Test
     void unslowedAirInputAfterASweepBehindTheTravelStillFlags() throws Exception {
         try (var f = new JavaTickFixture()) {

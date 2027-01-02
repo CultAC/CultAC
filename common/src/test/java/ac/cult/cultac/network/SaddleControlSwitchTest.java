@@ -19,21 +19,27 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMountScreenOpen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
@@ -45,9 +51,12 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 /**
  * A rider saddles the donkey it sits on. AbstractHorse#getControllingPassenger turns to the rider, so the root becomes
@@ -133,6 +142,100 @@ class SaddleControlSwitchTest {
         }
     }
 
+    /** The server took none of the steered moves, so the donkey's tracked position stays behind the client's. */
+    @Test
+    void aMountLeftUnsaddledStaysWhereTheClientSteeredItUntilAServerMove() throws Exception {
+        try (var f = ridden()) {
+            move(f, STEP);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.rideTick();
+            saddle(f);
+            assertWalksForwardAlongPath(f, 0.98F, 0.175F);
+            PacketEntity donkey = f.player.compensatedEntities.getEntity(DONKEY);
+            Vec3 left = donkey.clientPhysicalPosition;
+            move(f, (short) 0);
+            sendSaddle(f, SimItemStack.EMPTY);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.rideTick();
+            f.rideTick();
+            assertEquals(left, donkey.clientPhysicalPosition);
+
+            move(f, STEP);
+            for (int i = 0; i < 4; i++) f.rideTick();
+            assertEquals(START.add(2 * PATH, 0, 0), donkey.clientPhysicalPosition);
+        }
+    }
+
+    /**
+     * LocalPlayer#aiStep charges only a mount the rider controls, so a key held before the saddle releases 0. The jump's
+     * travel is hidden while ServerboundMoveVehiclePacket#fromEntity names the target of the path.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_4"})
+    void aJumpReleasedInTheFirstSteeredTickLiftsTheMountOnItsPath(ClientVersion client) throws Exception {
+        try (var f = ridden(new JavaTickFixture(ProtocolVersion.MODEL, client), "minecraft:donkey", true)) {
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            f.rideTick();
+            motion(f, new Vec3(0, -0.08, 0));
+            move(f, STEP);
+            saddle(f);
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, 0);
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            Vec3 target = START.add(PATH, 0, 0);
+            assertHiddenTick(f, target, true, "release");
+            assertHiddenTick(f, target, false, "jump");
+            double jump = ((PacketEntityHorse) f.player.compensatedEntities.getEntity(DONKEY)).jumpStrength * 0.4F;
+            double rise = (jump - 0.08) * 0.98F;
+            assertExactTick(f, target.add(0, jump + rise, 0), false, "off the path");
+        }
+    }
+
+    /** LivingEntity#aiStep damps the delta movement the client still has until it handles the next set_entity_motion. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_4"})
+    void aRiderlessMountTakesItsMotionWhenTheClientHandlesIt(ClientVersion client) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+            f.addEntity(DONKEY, "minecraft:donkey", START.add(0, 0, 4));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            motion(f, new Vec3(0.1, 0, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var donkey = f.player.compensatedEntities.getEntity(DONKEY);
+            f.player.sendTransaction();
+            int before = f.player.lastTransactionSent.get();
+            motion(f, new Vec3(0, 0, 0.2));
+            f.pongThrough(before);
+            f.tickEnd();
+            assertEquals(new Vec3(0.1 * 0.98, 0, 0), donkey.deltaMovement);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.tickEnd();
+            assertEquals(new Vec3(0, 0, 0.2 * 0.98), donkey.deltaMovement);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"minecraft:donkey", "minecraft:nautilus"})
+    void aMountStillToSpawnTakesItsMotionWhenTheClientHandlesIt(String type) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.addEntity(DONKEY, type, START.add(0, 0, 4));
+            f.player.sendTransaction();
+            int before = f.player.lastTransactionSent.get();
+            motion(f, new Vec3(0, 0, 0.2));
+            f.pongThrough(before);
+            f.tickEnd();
+            var mount = f.player.compensatedEntities.getEntity(DONKEY);
+            assertEquals(Vec3.ZERO, mount.deltaMovement);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.tickEnd();
+            assertEquals(new Vec3(0, 0, 0.2 * 0.98), mount.deltaMovement);
+        }
+    }
+
     /** A rejected click is undone by the server's set_slot, which empties the client's saddle again. */
     @Test
     void aSaddleClickTheServerRejectsHandsControlBackAtItsCorrection() throws Exception {
@@ -186,6 +289,89 @@ class SaddleControlSwitchTest {
     }
 
     /**
+     * The leaving rider pushes its mount, whose next ridden travel is hidden behind the target of its path. A
+     * set_entity_motion handled after that travel replaces the velocity it left, not the travel itself.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_4"})
+    void aMotionAfterAHiddenTravelKeepsThePushInThatTravel(ClientVersion client) throws Exception {
+        for (boolean twice : new boolean[] {false, true}) {
+            try (var f = ridden(new JavaTickFixture(ProtocolVersion.MODEL, client), "minecraft:donkey", true);
+                    var ignored = JavaTickFixture.observeOnly()) {
+                Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+                saddle(f);
+                f.setPassengers(DONKEY, List.of());
+                f.playerPosition(START.add(0.7, 0, 0.9), Vec3.ZERO, Set.of());
+                move(f, STEP);
+                f.tick(START.add(0.7, 0, 0.9), true);
+                Vec3 push = f.player.compensatedEntities.getEntity(DONKEY).deltaMovement;
+                assertTrue(push.z < -0.04, push.toString());
+                f.setPassengers(DONKEY, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                Vec3 target = START.add(PATH, 0, 0);
+                assertHiddenTick(f, target, true, "pushed");
+                motion(f, Vec3.ZERO);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                Vec3 end = target.add(push.x, 0, push.z);
+                if (!twice) {
+                    assertExactTick(f, end, true, "after the motion");
+                } else {
+                    PredictionResult result = controlledTick(f, end.add(push.x, 0, push.z), true, "pushed twice");
+                    assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+                }
+            }
+        }
+    }
+
+    /**
+     * LivingEntity#isVisuallySwimming: a FALL_FLYING pose whose glide the server ended slows LocalPlayer#modifyInput until
+     * Player#updatePlayerPose ends that tick, and the root travels on that input in the next.
+     */
+    @Test
+    void aGlideThatEndsOnASteeredMountSlowsItForOneTick() throws Exception {
+        double full = 0.98F * (0.175F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
+        double first = full * 0.3F;
+        double second = first * (0.6F * 0.91F) + full;
+        try (var f = ridden()) {
+            endGlide(f);
+            assertExactTick(f, START.add(0, 0, first), true, "slowed");
+            assertExactTick(f, START.add(0, 0, first + second), true, "after");
+        }
+        try (var f = ridden()) {
+            endGlide(f);
+            assertExactTick(f, START.add(0, 0, first), true, "slowed");
+            double slowedTwice = first * (0.6F * 0.91F) + first;
+            PredictionResult result = controlledTick(f, START.add(0, 0, first + slowedTwice), true, "slowed twice");
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** A crawler that mounts keeps its SWIMMING pose until Player#updatePlayerPose ends the first ride tick. */
+    @Test
+    void aCrawlThatEndsOnASteeredMountSlowsItForOneTick() throws Exception {
+        double first = 0.98F * (0.175F * (0.21600002F / (0.6F * 0.6F * 0.6F))) * 0.3F;
+        try (var f = ridden()) {
+            saddle(f);
+            assertExactTick(f, START, true, "saddled");
+            f.player.refreshPlayerPose(Pose.SWIMMING);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            assertExactTick(f, START, true, "crawl ends");
+            assertExactTick(f, START.add(0, 0, first), true, "slowed");
+        }
+    }
+
+    private static void endGlide(JavaTickFixture f) throws Exception {
+        saddle(f);
+        f.player.isGliding = true;
+        assertExactTick(f, START, true, "gliding");
+        f.player.isGliding = false;
+        f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+        assertExactTick(f, START, true, "glide ends");
+    }
+
+    /**
      * Controlled ticks from interpolation step 2 of 3 under {@code input} forward at {@code speed}, as
      * LivingEntity#travelInAir moves them on stone. The passive root stood still, so its first move is horizontal only
      * and Entity#move leaves it off the ground for the next tick.
@@ -211,8 +397,19 @@ class SaddleControlSwitchTest {
         assertExactTick(f, new Vec3(START.x + PATH, START.y, z), true, "tick 4");
     }
 
+    /** {@link #assertExactTick} for a move that names the target of the path in place of the root's own travel. */
+    private static void assertHiddenTick(JavaTickFixture f, Vec3 target, boolean onGround, String tick) {
+        PredictionResult result = controlledTick(f, target, onGround, tick);
+        assertFalse(result.hasFlag(VehicleOffset.class), tick + ": " + describe(result));
+    }
+
     /** A controlled tick: the rider's Rot, then the root's MoveVehicle at {@code to} with its own on-ground bit. */
     private static void assertExactTick(JavaTickFixture f, Vec3 to, boolean onGround, String tick) {
+        PredictionResult result = controlledTick(f, to, onGround, tick);
+        assertTrue(exact(result), tick + ": " + describe(result));
+    }
+
+    private static PredictionResult controlledTick(JavaTickFixture f, Vec3 to, boolean onGround, String tick) {
         assertTrue(controls(f), tick);
         PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         var rot = new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, true, false, false, true);
@@ -221,7 +418,7 @@ class SaddleControlSwitchTest {
         f.tickEnd();
         PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertNotSame(before, result, tick + " committed no prediction");
-        assertTrue(exact(result), tick + ": " + describe(result));
+        return result;
     }
 
     @Test
@@ -458,7 +655,10 @@ class SaddleControlSwitchTest {
 
     /** An unsaddled {@code type} under the rider, mounted through set_passengers, after a second of passive riding. */
     private static JavaTickFixture ridden(String type, boolean tamed) throws Exception {
-        var f = new JavaTickFixture();
+        return ridden(new JavaTickFixture(), type, tamed);
+    }
+
+    private static JavaTickFixture ridden(JavaTickFixture f, String type, boolean tamed) throws Exception {
         f.place(START.add(0, 1, 0), Vec3.ZERO);
         send(
                 f,
@@ -476,6 +676,14 @@ class SaddleControlSwitchTest {
         // A second of passive riding, past the vehicle switch window the mount opens.
         for (int tick = 0; tick < 20; tick++) f.rideTick();
         return f;
+    }
+
+    private static void motion(JavaTickFixture f, Vec3 velocity) {
+        var motion = new ClientboundEntityMotion(DONKEY, new Vec3d(velocity.x, velocity.y, velocity.z));
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_MOTION, motion, false);
+        f.player.packetEntityReplication.onSetEntityMotion(event, f.player, motion);
+        event.tasksAfter().forEach(Runnable::run);
     }
 
     private static void move(JavaTickFixture f, short x) {

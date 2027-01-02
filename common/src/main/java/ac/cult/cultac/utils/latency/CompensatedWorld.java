@@ -14,6 +14,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate;
 import ac.cult.cultac.network.packet.WorldPackets.SectionBlocksUpdate;
+import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -111,6 +112,12 @@ public class CompensatedWorld {
     private final ClientEnvironment clientEnvironment = new ClientEnvironment();
     private long clientGameTime;
     private long endedTickGameTime;
+    /** How many ticks before its proof the client may have handled the last set_time. */
+    private int clientTimeLead;
+    /** A set_time the client may have handled, and the ticks since it could; null without one. */
+    private @Nullable TimeUpdate arrivingTime;
+
+    private int arrivingTimeTicks;
 
     /** Whether Level#tickBlockEntities runs in the client tick that ended last. */
     private boolean blockEntitiesTickThisClientTick;
@@ -2609,7 +2616,7 @@ public class CompensatedWorld {
     public void onClientTickEnd() {
         endedTickGameTime = clientGameTime;
         blockEntitiesTickThisClientTick = !player.isBedrockMovement() && clientRunsNormally();
-        if (blockEntitiesTickThisClientTick) clientClocks.tick(++clientGameTime);
+        if (blockEntitiesTickThisClientTick) tickClientTime();
         clientEnvironment.tick();
         removeInvalidPistonLikeStuff();
         processPendingReinterns();
@@ -2619,8 +2626,13 @@ public class CompensatedWorld {
     public void onRejectedTickEnd() {
         if (player.isBedrockMovement()) return;
         endedTickGameTime = clientGameTime;
-        if (clientRunsNormally()) clientClocks.tick(++clientGameTime);
+        if (clientRunsNormally()) tickClientTime();
         clientEnvironment.tick();
+    }
+
+    private void tickClientTime() {
+        clientClocks.tick(++clientGameTime);
+        if (arrivingTime != null) arrivingTimeTicks++;
     }
 
     /**
@@ -3316,6 +3328,25 @@ public class CompensatedWorld {
         return false;
     }
 
+    /**
+     * Whether the client may miss a column around {@code box}, the deflated body: from 26.1
+     * EntityFluidInteraction#hasFluidAndLoaded then leaves the body without any fluid. Up to 1.21.11
+     * Entity#touchingUnloadedChunk asks ClientLevel#hasChunk, which answers true for every column.
+     */
+    public boolean mayMissFluidColumn(SimpleCollisionBox box) {
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_1)) return false;
+        int chunkX0 = (CultMath.floor(box.minX) - 1) >> 4, chunkX1 = CultMath.ceil(box.maxX) >> 4;
+        int chunkZ0 = (CultMath.floor(box.minZ) - 1) >> 4, chunkZ1 = CultMath.ceil(box.maxZ) >> 4;
+        int received = player.lastTransactionReceived.get();
+        for (int chunkZ = chunkZ0; chunkZ <= chunkZ1; chunkZ++) {
+            for (int chunkX = chunkX0; chunkX <= chunkX1; chunkX++) {
+                CachedChunk column = getChunk(chunkX, chunkZ);
+                if (column == null || column.getLoadedTransaction() >= received) return true;
+            }
+        }
+        return false;
+    }
+
     public int getHeight() {
         return maxHeight - minHeight;
     }
@@ -3586,8 +3617,27 @@ public class CompensatedWorld {
         return endedTickGameTime;
     }
 
+    /** The latest {@link #clientGameTime} of a client that may have handled a set_time before its proof. */
+    public long latestClientGameTime() {
+        long latest = clientGameTime + clientTimeLead;
+        return arrivingTime == null ? latest : Math.max(latest, arrivingTime.gameTime() + arrivingTimeTicks);
+    }
+
+    /** The earliest {@link #clientGameTime} of a client that may have handled a set_time before its proof. */
+    public long earliestClientGameTime() {
+        return arrivingTime == null ? clientGameTime : Math.min(clientGameTime, arrivingTime.gameTime());
+    }
+
+    /** The client answered the last ping before {@code packet}, so it may handle the packet from here on. */
+    public void onClientTimeMayArrive(TimeUpdate packet) {
+        arrivingTime = packet;
+        arrivingTimeTicks = 0;
+    }
+
     /** ClientPacketListener.handleSetTime updates clocks before invalidating attributes. */
-    public void applyClientTime(ac.cult.cultac.network.packet.WorldPackets.TimeUpdate packet) {
+    public void applyClientTime(TimeUpdate packet) {
+        clientTimeLead = arrivingTime == packet ? arrivingTimeTicks : 0;
+        if (arrivingTime == packet) arrivingTime = null;
         clientGameTime = packet.gameTime();
         clientClocks.handleUpdates(clientGameTime, packet.clocks());
         clientEnvironment.tick();
@@ -3612,6 +3662,8 @@ public class CompensatedWorld {
         inFlight.clear();
         chunksChanged();
         clientGameTime = 0;
+        clientTimeLead = 0;
+        arrivingTime = null;
         clientPeaceful = false;
         clientRainLevel = 0.0F;
     }
@@ -4114,6 +4166,8 @@ public class CompensatedWorld {
             serverDripleaves.clear();
             clientBlockEntities.clear();
             clientGameTime = 0;
+            clientTimeLead = 0;
+            arrivingTime = null;
             clientRainLevel = 0.0F;
             if (!inFlight.isEmpty()) chunksChanged();
         }

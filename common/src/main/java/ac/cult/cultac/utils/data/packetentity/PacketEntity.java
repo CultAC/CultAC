@@ -144,6 +144,11 @@ public class PacketEntity {
     private @Nullable Vec3 pushedDeltaMovement;
     public Vec3 clientPhysicalPosition;
     public boolean clientPhysicalPositionExact = true;
+    /**
+     * Whether the client has handled no server move of this root since the last client tick that steered it.
+     * ClientPacketListener#handleMoveEntity moves no root the client steers, it only takes the codec base along.
+     */
+    public boolean leftWhereSteered;
     public float clientPhysicalYaw = 0.0F;
     // Whether clientPhysicalYaw is the yaw LinearInterpolationHandler#interpolate gave the client's entity.
     public boolean clientPhysicalYawCurrent = true;
@@ -1335,7 +1340,7 @@ public class PacketEntity {
         return newPacketLocation != null && newPacketLocation == spawnInterpolation;
     }
 
-    private boolean hasActiveLocalRootInterpolation() {
+    protected boolean hasActiveLocalRootInterpolation() {
         return hasActiveSteppedInterpolation()
                 || ((boat || linearInterpolationHandler)
                         && newPacketLocation != null

@@ -28,6 +28,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.data.BoatData;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
@@ -359,6 +360,36 @@ class BoatYawFollowsControlTest {
         assertEquals(1, moves.size());
         assertEquals(trackedYaw, moves.getFirst().yaw());
         return moves.getFirst();
+    }
+
+    /** AbstractBoat#getPassengerAttachmentPoint seats the second rider by the boat's yRot, which its driver turned. */
+    @Test
+    void theSecondRiderOfABoatItsDriverTurnedSitsBehindItsYaw() throws Exception {
+        try (JavaTickFixture f = driver(ClientVersion.V_26_3, GROUND, 0)) {
+            floor(f, BlockIds.STONE.defaultState());
+            f.player.compensatedEntities.addEntity(PASSENGER, EntityTypeIds.PLAYER, GROUND, 0, 0, 0);
+            f.setPassengers(BOAT, List.of(f.player.entityID, PASSENGER));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var tracked = (PacketEntityTrackXRot) f.player.compensatedEntities.getEntity(BOAT);
+            // A server rotation from before the ride with its steps still ahead.
+            tracked.packetYaw = 90;
+            tracked.steps = 3;
+            f.input(FORWARD_LEFT);
+            f.tickEnd();
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            driveHonestly(f, boat, held(FORWARD_LEFT, 20), "turning");
+            assertTrue(Math.abs(boat.yaw) > 20);
+
+            f.setPassengers(BOAT, List.of(PASSENGER));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Vec3 seat = f.player.compensatedEntities.currentPosition(
+                    f.player.compensatedEntities.getEntity(PASSENGER));
+            double yaw = Math.toRadians(boat.yaw);
+            assertEquals(boat.position.x + 0.6 * Math.sin(yaw), seat.x, 1.0E-3);
+            assertEquals(boat.position.z - 0.6 * Math.cos(yaw), seat.z, 1.0E-3);
+            tracked.onMovement(f.player, true);
+            assertEquals(boat.yaw, tracked.interpYaw, 1.0E-3);
+        }
     }
 
     private static Vec3 position(ClientboundMoveVehicle move) {

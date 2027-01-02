@@ -134,7 +134,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
      * The y that LivingEntity#aiStep's movement threshold zeroed in {@code vector}'s lineage. LocalPlayer#aiStep runs
      * goDownInWater before that threshold, so a sinking tick in water keeps it.
      */
-    private static double carryCutBeforeSink(SimulationContext context, PredVector vector) {
+    public static double carryCutBeforeSink(SimulationContext context, PredVector vector) {
         if (context.getWorldData().getInWater() == DesyncStatus.FALSE) return 0.0D;
         PredVector threshold = vector.latestWithReason(THRESHOLD_REASON);
         return threshold == null ? 0.0D : vector.vectorBeforeFirstReason(THRESHOLD_REASON).y - threshold.y;

@@ -114,6 +114,24 @@ public final class ClientHorizontalCollision {
         return verdict(collisions);
     }
 
+    /** Whether every input length of the reported keys that reaches the accepted move pushes it into a wall. */
+    public static boolean pushedIntoWall(PredictionResult result) {
+        if (!judgeable(result)) return false;
+        Input input = input(result);
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (input.keys() == null || trace.shulkerBoxShove() != null) return false;
+        SimulationContext context = result.getSimulationContext();
+        Vec3 target = result.getTarget();
+        CollideAxisData collide = result.getCollideAxisData();
+        Vec3 collided = collidedMovement(trace, target);
+        int wallX = wallSide(collide.getX(), collided.x, trace, context, true);
+        int wallZ = wallSide(collide.getZ(), collided.z, trace, context, false);
+        if (wallX == 0 && wallZ == 0) return false;
+        Move move = Move.attempted(
+                context, trace, target, wallX, wallZ, result.getHorizontalInputRadius(), input.sin(), input.cos());
+        return move.pushesIntoWall((int) input.keys().strafeImpulse(), (int) input.keys().forwardImpulse());
+    }
+
     private static boolean otherZeroFlagReality(PredictionResult result, PredictionResult reality) {
         return reality != result
                 && reality.getFlagSeverity() == 0.0
@@ -367,6 +385,20 @@ public final class ClientHorizontalCollision {
                 collisions |= HARD;
             }
             return collisions;
+        }
+
+        /** Whether the key direction (strafe, forward) reaches the reported delta only by lengths past a wall. */
+        boolean pushesIntoWall(int strafe, int forward) {
+            double length = Math.sqrt(strafe * strafe + forward * forward);
+            if (length == 0) return false;
+            double dirX = (strafe * cos - forward * sin) / length;
+            double dirZ = (forward * cos + strafe * sin) / length;
+            Axis x = new Axis(base.x, dirX * stuckX, target.x * stuckX, TOLERANCE * stuckX, wallX, limitX, afterX);
+            Axis z = new Axis(base.z, dirZ * stuckZ, target.z * stuckZ, TOLERANCE * stuckZ, wallZ, limitZ, afterZ);
+            double[] lengths = {0, maxInput};
+            return x.consistent(lengths)
+                    && z.consistent(lengths)
+                    && !(x.reachesWithin(lengths) && z.reachesWithin(lengths));
         }
 
         /**

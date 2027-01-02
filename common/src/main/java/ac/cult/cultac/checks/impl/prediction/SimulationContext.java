@@ -63,6 +63,10 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     ClientItemUseState.Snapshot riderInputItemUse = ClientItemUseState.Snapshot.NONE;
 
+    /** The factor LocalPlayer#isMovingSlowly may have slowed those xxa and zza by, 1 when it did not. */
+    @Setter
+    float riderInputSlow = 1.0F;
+
     // Residual input is recorded for the server-view item-use balance; evidence only.
     @Setter
     boolean serverUseTracked;
@@ -872,6 +876,7 @@ public class SimulationContext implements DebugText.Recordable {
     public void appendTo(DebugText.Builder sb) {
         sb.append("SimulationContext(itemUse=").append(itemUse);
         sb.append(", riderInputItemUse=").append(riderInputItemUse);
+        sb.append(", riderInputSlow=").append(riderInputSlow);
         sb.append(", serverUseTracked=").append(serverUseTracked);
         sb.append(", start=").append(start);
         sb.append(", end=").append(end);

@@ -175,8 +175,13 @@ public class ValidMovements {
                 trace = movedTo(trace, position);
                 moved = false;
             }
+            // The probe starts from the box before the lift, so the travel it clips holds the lift.
+            boolean lifted = target != end && handler instanceof CollisionModifier;
+            Vec3 lift = lifted ? end.subtract(target) : Vec3.ZERO;
+            if (lifted) trace = trace.withPosition(position.add(lift, Riptide.GROUND_LIFT));
             trace = handler.handleMovementTrace(
-                    player, result.getValidMovements(), result, context, lastResult, trace, target);
+                    player, result.getValidMovements(), result, context, lastResult, trace, lifted ? end : target);
+            if (lifted) trace = trace.withPosition(trace.position().add(target.subtract(end), Riptide.GROUND_LIFT));
             position = trace.position();
         }
 

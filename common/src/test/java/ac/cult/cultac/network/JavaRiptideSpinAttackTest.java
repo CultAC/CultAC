@@ -227,6 +227,26 @@ class JavaRiptideSpinAttackTest {
         }
     }
 
+    /** A spin straight down falls from the lifted box back to the floor, so the client sends no position. */
+    @Test
+    void aReleaseLookingDownLandsWhereItLiftsFrom() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            releaseOnTheGround(f, 90.0F);
+            f.rideTick();
+            PredictionResult released = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertTrue(exact(released), describe(released));
+        }
+    }
+
+    @Test
+    void aReleaseLookingDownThatStaysOverTheFloorFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            releaseOnTheGround(f, 90.0F);
+            PredictionResult released = f.tick(SHALLOWS.add(0, 0.1, 0), false);
+            assertFalse(exact(released), describe(released));
+        }
+    }
+
     /**
      * A riptide 3 trident used for eleven ticks standing in water at {@link #SHALLOWS}, then released at
      * {@code pitch} through PacketPlayerDigging; the velocity the release tick moves by.

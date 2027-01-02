@@ -10,8 +10,12 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
+import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
@@ -128,6 +132,47 @@ class CamelStandUpTest {
 
             assertExact(ride(f, new Vec3(START.x, START.y + DASH_CLIMB, START.z), false));
         }
+    }
+
+    /** A client may handle a set_time up to the ticks since its last pong before it answers the next ping. */
+    @Test
+    void aCamelWalksAsSoonAsAnEarlySetTimeLetsIt() throws Exception {
+        for (int updates = 1; updates <= 2; updates++) {
+            assertExact(walkAfterSetTime(50L, updates));
+            assertNotExact(walkAfterSetTime(49L, updates));
+        }
+    }
+
+    private static PredictionResult walkAfterSetTime(long poseTime, int updates) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            long time = GAME_TIME + 20L;
+            mount(f, time - poseTime, Vec3.ZERO);
+            f.input(FORWARD_SPRINT);
+            startSprinting(f);
+            assertExact(ride(f, START));
+
+            for (int sent = 0; sent < updates; sent++) {
+                var packet = new TimeUpdate(time, Map.of());
+                new BasePacketWorldReader()
+                        .onTimeUpdate(
+                                new PacketSendEvent<>(f.player.user, ConnectionPhase.PLAY, setTime(), packet, false),
+                                f.player,
+                                packet);
+            }
+            f.player.sendTransaction();
+            for (int tick = 0; tick < 2; tick++) assertExact(ride(f, START));
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            return ride(f, new Vec3(START.x, START.y, START.z + GROUND_INPUT));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static PacketType<TimeUpdate> setTime() {
+        return (PacketType<TimeUpdate>) TestProtocolRuntime.catalog().stream()
+                .filter(type -> type.recordClass() == TimeUpdate.class)
+                .findFirst()
+                .orElseThrow();
     }
 
     /** The saddled camel at {@code START}, its pose changed at {@code lastPoseChangeTick}, carrying {@code carried}. */

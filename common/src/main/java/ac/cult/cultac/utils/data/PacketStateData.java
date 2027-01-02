@@ -10,6 +10,8 @@ public class PacketStateData {
     // A completed server configuration installs a new Java PLAY listener/player.
     public boolean javaLocalPlayerPresent;
     public boolean packetPlayerOnGround = false;
+    /** The last move's Entity#horizontalCollision, false for clients before 1.21.2, which do not send it. */
+    public boolean packetPlayerHorizontalCollision = false;
     // A packet of this client tick answered a teleport.
     public boolean teleportedThisClientTick = false;
     // Minecraft#tick sends ServerboundClientTickEndPacket after LocalPlayer#tick, proving whether movement happened.

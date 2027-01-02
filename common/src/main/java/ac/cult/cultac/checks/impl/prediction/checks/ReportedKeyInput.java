@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.runner.TeleportGroundHold;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UnknownCollisionProvider;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -550,6 +551,17 @@ public final class ReportedKeyInput {
         Vec3 movement = Collisions.collide(player, box, deltaX, start.y, deltaZ, true);
         offset = Math.min(offset, Math.hypot(movement.x - target.x, movement.z - target.z));
         if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+
+        // A wall of terrain the client kept clips the keys' move into it to nothing.
+        TeleportGroundHold hold = player.checkManager.getSimulationProcessor().getGroundHold();
+        boolean stopsX = hold.keptWall(result, Axis.X) * deltaX > 0.0D;
+        boolean stopsZ = hold.keptWall(result, Axis.Z) * deltaZ > 0.0D;
+        if (stopsX || stopsZ) {
+            offset = Math.min(
+                    offset,
+                    Math.hypot((stopsX ? 0.0D : deltaX) - target.x, (stopsZ ? 0.0D : deltaZ) - target.z));
+            if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+        }
 
         // Direction#axisStepOrder of an exact diagonal turns on bits the difference of two positions rounds away.
         List<Axis> otherOrder = Math.abs(Math.abs(deltaX) - Math.abs(deltaZ)) <= POSITION_ROUNDING

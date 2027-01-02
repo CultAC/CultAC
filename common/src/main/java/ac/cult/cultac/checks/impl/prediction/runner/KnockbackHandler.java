@@ -36,12 +36,13 @@ public class KnockbackHandler extends PacketModHandler {
         }
         var motion = velocity;
         // The client handles a sent dismount or removal of its vehicle before this packet, so the player's own
-        // velocity moves the player.
+        // velocity moves the player. Entity#rideTick clears it for a rider, also of a vehicle the client still has
+        // to spawn.
         CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
-        PacketEntity vehicle = motion.entityId() == player.entityID
-                        && (vehicles.serverPlayerVehicle == null || vehicles.hasPendingServerDismount())
-                ? null
-                : vehicles.getVelocityMovementVehicle();
+        boolean ownVelocity = motion.entityId() == player.entityID;
+        boolean onFoot = vehicles.serverPlayerVehicle == null || vehicles.hasPendingServerDismount();
+        if (ownVelocity && !onFoot) return -1;
+        PacketEntity vehicle = ownVelocity ? null : vehicles.getVelocityMovementVehicle();
         int movementEntityId = vehicle != null ? vehicle.getEntityId() : player.entityID;
         if (motion.entityId() != movementEntityId) {
             return -1;
