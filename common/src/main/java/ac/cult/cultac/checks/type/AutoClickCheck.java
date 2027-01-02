@@ -22,6 +22,8 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.LastInstance;
+import ac.cult.cultac.utils.inventory.InventoryClick;
+import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -110,6 +112,10 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
     private @Nullable Hand predictedUseSwing;
     // An attack's swing is still to come.
     private boolean attackSwing;
+    // The swing of a drop from the hotbar is still to come.
+    private boolean dropSwing;
+    /** This client tick's bare swings with a screen open that no container click has answered. */
+    private final List<Click> screenSwings = new ArrayList<>();
     // The key of this client tick's first click, and the clicks: attacks, and the uses it started, swung or passed.
     private @Nullable ClickKey tickKey;
     private int tickClicks;
@@ -192,6 +198,8 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
         predictedUseSwing = null;
         useStep = null;
         attackSwing = false;
+        dropSwing = false;
+        screenSwings.clear();
         tickKey = null;
         tickClicks = 0;
         tickBroken = false;
@@ -261,6 +269,9 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
                 countClickRun();
                 lastDiggingAction = action.action();
                 break;
+            case DROP_ITEM, DROP_ALL_ITEMS: // Minecraft#handleKeybinds swings after LocalPlayer#drop.
+                dropSwing = dropsSwing();
+                break;
             default:
                 break;
         }
@@ -270,6 +281,22 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
         boolean useClick = useSwingHand == hand;
         boolean bareSwing = !useClick && !tickInteracted;
         boolean attackClick = attackSwing && hand == Hand.MAIN_HAND;
+        if (bareSwing && !attackClick && hand == Hand.MAIN_HAND) {
+            if (dropSwing) {
+                dropSwing = false;
+                return;
+            }
+            // Minecraft#tick runs handleKeybinds only without a screen: this swing is Player#drop's, ahead of the
+            // container click that drops.
+            if (dropsSwing() && player.openWindow.mustBeOpen()) {
+                screenSwings.add(click());
+                return;
+            }
+            if (clicksWithoutPacket()) {
+                startClick(ClickKey.ATTACK);
+                attackClick = true;
+            }
+        }
         useSwingHand = null;
         attackSwing = false;
         useStep = null;
@@ -293,6 +320,28 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
         } else {
             countClick(click());
         }
+    }
+
+    /**
+     * Whether Minecraft#startAttack's click at a block sends its swing alone: MultiPlayerGameMode#startDestroyBlock
+     * returns ahead of its packet where Player#blockActionRestricted.
+     */
+    private boolean clicksWithoutPacket() {
+        return repeatsHeldKey() && player.gamemode == GameMode.ADVENTURE && tickStarts == 0;
+    }
+
+    /** Whether Player#drop swings on the client: through 26.2. */
+    private boolean dropsSwing() {
+        return !player.isBedrockMovement() && player.getClientVersion().isOlderThan(ClientVersion.V_26_3);
+    }
+
+    /** The swings of this tick with a screen open that no container click followed. */
+    private void countScreenSwings() {
+        if (screenSwings.isEmpty()) return;
+        breakRepeatRun();
+        countClickRun();
+        for (Click swing : screenSwings) countClick(swing);
+        screenSwings.clear();
     }
 
     /**
@@ -462,12 +511,14 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
     }
 
     private void endRepeatTick() {
+        countScreenSwings();
         endContinuedSwing();
         if (!tickBroken) extendOrEndRun();
         useSwingHand = null;
         predictedUseSwing = null;
         useStep = null;
         attackSwing = false;
+        dropSwing = false;
         tickKey = null;
         tickClicks = 0;
         tickBroken = false;
@@ -497,6 +548,14 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
     public void onPlayerAction(
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
         handleDigAction(packet);
+    }
+
+    @CultPacketHandler
+    public void onContainerClick(PacketReceiveEvent<InventoryClick> event, CultPlayer player, InventoryClick packet) {
+        if (screenSwings.isEmpty() || !player.getInventory().lastClickDropped()) return;
+        // A THROW of a whole stack repeats while the slot refills, as a result's does.
+        if (packet.clickType() == WindowClickType.THROW && packet.button() == 1) screenSwings.clear();
+        else screenSwings.removeLast();
     }
 
     @CultPacketHandler

@@ -74,6 +74,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     private final UnsentSlotDrop unsentSlotDrop = new UnsentSlotDrop();
     private Runnable useWithDroppedStack;
     private boolean lastClickMirrored;
+    private boolean lastClickDropped;
     private int observedWindowId;
     private AbstractContainerMenu observedMenu;
     // The server menu's slot count set by its open_screen or mount screen type, 0 when the type is unknown.
@@ -257,6 +258,11 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                         && !menu.getSlot(click.slot()).getItem().isEmpty();
             default -> false;
         };
+    }
+
+    /** {@link #dropsStack} of the latest click, on the menu that click found. */
+    public boolean lastClickDropped() {
+        return lastClickDropped;
     }
 
     /**
@@ -629,6 +635,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     @CultPacketHandler
     public void onContainerClick(PacketReceiveEvent<InventoryClick> event, CultPlayer player, InventoryClick packet) {
         boolean ignoredByServer = false;
+        lastClickDropped = dropsStack(packet);
         if (player.isBedrockMovement()) {
             if (event.isCancelled()) return;
         } else {
