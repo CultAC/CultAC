@@ -323,6 +323,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
         }
 
+        state.packetPlayerHorizontalCollision = packet.horizontalCollision();
         if (packet.hasPosition())
             player.compensatedWorld.declaredPlacements().moved(position.x, position.y, position.z);
 

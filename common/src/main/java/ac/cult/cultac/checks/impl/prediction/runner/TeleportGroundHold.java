@@ -64,6 +64,9 @@ public final class TeleportGroundHold {
     public static final int MAX_TICKS = 5;
     /** How long after a teleport a client may stand on terrain it kept while the server has not sent the column. */
     public static final int MAX_KEPT_FLOOR_TICKS = 40;
+
+    /** A teleport sent with float coordinates leaves a box this far from the block its client stood against. */
+    private static final double WALL_GAP = 1.0E-5;
     /** LivingEntity#calculateFallDamage does no damage for a fall up to the default safe_fall_distance. */
     private static final double SAFE_FALL = 3.0D;
     /** CultAC pings, one or more a server tick, in which a teleport the server already sent reaches CultAC. */
@@ -251,11 +254,10 @@ public final class TeleportGroundHold {
     }
 
     private boolean columnUnderBoxUnsent(Vec3 position) {
-        CompensatedWorld world = this.player.compensatedWorld;
         SimpleCollisionBox box = this.boxAt(position);
         for (int chunkX = minChunk(box.minX); chunkX <= maxChunk(box.maxX); chunkX++) {
             for (int chunkZ = minChunk(box.minZ); chunkZ <= maxChunk(box.maxZ); chunkZ++) {
-                if (world.getChunk(chunkX, chunkZ) == null && !world.hasInFlightColumn(chunkX, chunkZ)) return true;
+                if (this.columnUnsent(chunkX, chunkZ)) return true;
             }
         }
         return false;
@@ -314,6 +316,43 @@ public final class TeleportGroundHold {
             if (this.serverFall + landing > SAFE_FALL) return false;
         }
         return this.columnUnderBoxUnsent(start) || this.columnUnderBoxUnsent(end);
+    }
+
+    /**
+     * The side of {@code axis}, -1 or 1, on which a wall of terrain the client kept may have stopped {@code result}'s
+     * own input, or 0: fewer than {@link #MAX_KEPT_FLOOR_TICKS} client ticks after a teleport, in a column the server
+     * has not sent, the client reports a horizontal collision and a box that stays against the side of a block. It
+     * explains neither a velocity the server sent nor a movement the tick starts with.
+     */
+    public int keptWall(PredictionResult result, Collisions.Axis axis) {
+        if (this.keptFloorTicksLeft <= 0
+                || !this.player.packetStateData.packetPlayerHorizontalCollision
+                || this.player.isDisabled()
+                || this.player.isBedrockMovement()
+                || this.player.isGliding
+                || this.player.checkManager.getKnockbackHandler().hasPacketVelocity()
+                || this.player.checkManager.getExplosionHandler().hasPacketVelocity()) return 0;
+        SimulationContext context = result.getSimulationContext();
+        Vec3 end = context == null || context.getVehicle() != null ? null : context.getEnd();
+        if (end == null || result.getInitialStartingVel() == null) return 0;
+        boolean onX = axis == Collisions.Axis.X;
+        double carried = onX ? result.getInitialStartingVel().x : result.getInitialStartingVel().z;
+        if (carried != 0.0D || Math.abs(onX ? result.getTarget().x : result.getTarget().z) > WALL_GAP) return 0;
+        SimpleCollisionBox box = this.boxAt(end);
+        double low = onX ? box.minX : box.minZ;
+        double high = onX ? box.maxX : box.maxZ;
+        int side = Math.abs(low - Math.rint(low)) <= WALL_GAP ? -1 : Math.abs(high - Math.rint(high)) <= WALL_GAP ? 1 : 0;
+        if (side == 0) return 0;
+        int wall = CultMath.floor((side < 0 ? Math.rint(low) : Math.rint(high)) + 0.5D * side) >> 4;
+        for (int chunk = minChunk(onX ? box.minZ : box.minX); chunk <= maxChunk(onX ? box.maxZ : box.maxX); chunk++) {
+            if (this.columnUnsent(onX ? wall : chunk, onX ? chunk : wall)) return side;
+        }
+        return 0;
+    }
+
+    private boolean columnUnsent(int chunkX, int chunkZ) {
+        CompensatedWorld world = this.player.compensatedWorld;
+        return world.getChunk(chunkX, chunkZ) == null && !world.hasInFlightColumn(chunkX, chunkZ);
     }
 
     /** A level a floor of terrain the client kept can have: a block's top, or the destination's own on a lower block. */
