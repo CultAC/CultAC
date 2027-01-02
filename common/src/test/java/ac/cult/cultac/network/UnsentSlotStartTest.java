@@ -37,7 +37,12 @@ import org.junit.jupiter.api.Test;
 class UnsentSlotStartTest {
     private static final int LATE = 40;
     private static final ClientVersion[] MODELED = {
-        ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3, ClientVersion.V_26_4
+        ClientVersion.V_1_21_11,
+        ClientVersion.V_26_1,
+        ClientVersion.V_26_2,
+        ClientVersion.V_26_3,
+        ClientVersion.V_26_4,
+        ClientVersion.V_26_4_1
     };
     private static final int AIR = state("air");
     private static final int DIRT = state("dirt");

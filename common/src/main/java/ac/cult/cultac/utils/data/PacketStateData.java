@@ -98,6 +98,8 @@ public class PacketStateData {
     // starts LocalPlayer#yRotLast and xRotLast at zero.
     public float lastSentTickYaw = Float.NaN;
     public float lastSentTickPitch = Float.NaN;
+    /** The ping after the last LOGIN sent: until the client answers it, it may still tick in the level before. */
+    public int loginProof;
     // LocalPlayer#yRotLast and xRotLast, written only by sendPosition: the rotation of the last tick movement packet
     // that carried one outside passenger Rot, NaN while unknown.
     public float lastSendPositionYaw = Float.NaN;

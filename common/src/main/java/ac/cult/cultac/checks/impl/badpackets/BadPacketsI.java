@@ -22,7 +22,7 @@ public class BadPacketsI extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundPlayerAbilities> event,
             CultPlayer player,
             ServerboundPlayerAbilities packet) {
-        if (packet.flying() && !player.canFly && flag() && shouldModifyPackets()) {
+        if (packet.flying() && !player.mayStillFly() && flag() && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
         }

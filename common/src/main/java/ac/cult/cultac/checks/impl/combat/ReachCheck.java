@@ -28,6 +28,7 @@ import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -133,9 +134,18 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
     /** Whether this check judges a Bedrock client's attacks; the others judge a Java client's. */
     protected abstract boolean judgesBedrock();
 
-    /** Whether the ordinary pick uses the preceding head yaw with this tick's pitch. */
-    protected boolean picksAlongHead() {
-        return false;
+    /**
+     * Whether the ordinary pick uses the preceding head yaw with this tick's pitch. Through 26.2
+     * LocalPlayer#getViewYRot delegates to LivingEntity while mounted. At pick(1) that is the head yaw copied by the
+     * preceding Player#aiStep, with the current mouse pitch. AbstractBoat#onPassengerTurned also turns the head when
+     * the mouse turns the player.
+     */
+    private boolean picksAlongHead() {
+        ClientVersion version = player.getClientVersion();
+        if (version.isOlderThan(ClientVersion.V_1_21_11) || version.isNewerThanOrEquals(ClientVersion.V_26_3))
+            return false;
+        var vehicle = player.compensatedEntities.getSelf().getRiding();
+        return vehicle != null && !vehicle.isBoat();
     }
 
     /** The reach check that owns {@code player}'s attacks on targets of {@code type}. */
@@ -690,11 +700,15 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
         // For a Bedrock client Cult models float positions and the range of positions a pending move spans; the
         // packet-position margin covers neither.
+        // Entity#startRiding moves nobody: a rider is picked where it stood until its vehicle's tick seats it.
+        PacketEntity.HeldSeat held = player.isBedrockMovement() ? null : reachEntity.heldSeat;
         SimpleCollisionBox movementBox = reachEntity.toBoundingBox(
                 player,
-                player.isBedrockMovement()
-                        ? reachEntity.getPossibleMovementCollisionBoxes()
-                        : reachEntity.getPossibleCollisionBoxes());
+                held != null
+                        ? held.box().copy()
+                        : player.isBedrockMovement()
+                                ? reachEntity.getPossibleMovementCollisionBoxes()
+                                : reachEntity.getPossibleCollisionBoxes());
         if (player.isBedrockMovement() && reachEntity.type == EntityTypeIds.RAVAGER)
             return ravagerPickBox(reachEntity, movementBox);
         float movementWidth = BoundingBoxSize.getWidth(player, reachEntity);

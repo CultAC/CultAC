@@ -65,12 +65,49 @@ class BadPacketsMDeathScreenTest {
         }
     }
 
+    /** An immediate respawn leaves no death screen: the client respawns in every tick its health is not above 0. */
+    @Test
+    void respawnInTheTicksALethalMetadataHealthLastsIsAccepted() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.packetStateData.showsDeathScreen = false;
+            f.pongThrough(f.player.lastTransactionSent.get());
+            metadataHealth(f, 0.0F);
+            // The client has handled the health, not yet the ping after it.
+            respawn(f);
+            setHealth(f, 20.0F);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            respawn(f);
+            assertEquals(0, flags(f));
+
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            respawn(f);
+            assertEquals(1, flags(f));
+        }
+    }
+
+    /** The health above 0 before a death doesn't end it. */
+    @Test
+    void respawnInTheTicksOfASecondDeathIsAccepted() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.packetStateData.showsDeathScreen = false;
+            metadataHealth(f, 0.0F);
+            setHealth(f, 20.0F);
+            metadataHealth(f, 0.0F);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            respawn(f);
+            assertEquals(0, flags(f));
+        }
+    }
+
     private static int metadataHealth(JavaTickFixture f, float health) {
         var packet = new EntityMetadata(
                 f.player.entityID,
                 List.of(EntityMetadata.Entry.health(
                         WatchableIndexUtil.LIVING_HEALTH, f.fixture.data.version(), health)));
         var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, metadataType(), packet, false);
+        f.player.checkManager.getListener(BadPacketsM.class).onSetEntityData(event, f.player, packet);
         f.player.packetEntityReplication.onSetEntityData(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
         return f.player.lastTransactionSent.get();
@@ -80,6 +117,7 @@ class BadPacketsMDeathScreenTest {
         var packet = new ClientboundSetHealth(health, 20, 5.0F);
         var event =
                 new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_HEALTH, packet, false);
+        f.player.checkManager.getListener(BadPacketsM.class).onSetHealth(event, f.player, packet);
         new PacketPlayerRespawn().onSetHealth(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
         return f.player.lastTransactionSent.get();

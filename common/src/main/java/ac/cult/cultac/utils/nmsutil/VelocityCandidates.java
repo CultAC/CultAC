@@ -413,7 +413,8 @@ public final class VelocityCandidates {
      * Adds the carry of {@code moved} for each zero-flag reality that lands where the result ends. The clipped move
      * hides the fall it started with, and Entity#move sets the y of deltaMovement from that fall and the block below:
      * none on most blocks, a bounce of its own on a bouncy one. Entity#collide steps after its vertical clip, so a step
-     * up lands as well and its rise never reaches deltaMovement.
+     * up lands as well and its rise never reaches deltaMovement. A ceiling hides a rise the same way, which slime and
+     * beds keep whole before 26.2.
      */
     private static void addLandings(
             Set<Vec3> candidates,
@@ -429,7 +430,8 @@ public final class VelocityCandidates {
             if (reality == result
                     || reality.getFlagSeverity() != 0.0
                     || !steppedUp(reality, clippedY)
-                            && (!(preCollisionVelocity(reality).y < 0.0D) || !clipsFall(reality))) continue;
+                            && (!(preCollisionVelocity(reality).y < 0.0D) || !clipsFall(reality))
+                            && !clipsRise(reality)) continue;
             double landed = afterVerticalCollision(reality, clippedY, currentY);
             addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
         }
@@ -521,6 +523,16 @@ public final class VelocityCandidates {
         return tracesVerticalClip(reality, trace)
                 && trace.position().y != trace.preCollisionMovement().y
                 && restsOnCollider(reality, trace);
+    }
+
+    /** Whether a ceiling stopped the reality's rise. */
+    private static boolean clipsRise(PredictionResult reality) {
+        MovementTrace trace = reality.getValidMovements().getClosestTrace();
+        return !reality.getValidMovements().isCanStep()
+                && tracesVerticalClip(reality, trace)
+                && trace.preCollisionMovement().y > 0.0D
+                && trace.position().y < trace.preCollisionMovement().y
+                && meetsCeiling(reality, trace);
     }
 
     static boolean hasUnknownStuckSpeed(PredictionResult lastPrediction) {

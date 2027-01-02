@@ -112,7 +112,7 @@ public class AutoclickerThrow extends Check implements ClientTickEndListener, Re
         ClientVersion version = player.getClientVersion();
         return !player.isBedrockMovement()
                 && version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
-                && version.isOlderThanOrEquals(ClientVersion.V_26_3)
+                && version.isOlderThanOrEquals(ClientVersion.V_26_4_1)
                 && player.user.getCultConnection().packets().observed().supports(ServerboundPackets.CLIENT_TICK_END);
     }
 

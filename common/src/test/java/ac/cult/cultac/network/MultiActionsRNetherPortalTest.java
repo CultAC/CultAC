@@ -13,11 +13,13 @@ import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.utils.inventory.InventoryClick;
+import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Map;
@@ -73,6 +75,29 @@ class MultiActionsRNetherPortalTest {
         }
     }
 
+    /** A server menu opens between two ticks: a click reaches it before the next LocalPlayer#aiStep closes it. */
+    @Test
+    void clickInAMenuOpenedSinceTheLastTickFlagsFromTheNextTick() throws Exception {
+        try (var f = respawnedInPortal(GameMode.SURVIVAL, 0)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(false);
+            f.tick(IN_PORTAL, true);
+            f.tickEnd();
+            f.pongThrough(openMenu(f, 7));
+            assertEquals(0, violationsAfterClick(f, 7));
+            f.tickEnd();
+            assertEquals(1, violationsAfterClick(f, 7));
+        }
+    }
+
+    private static int openMenu(JavaTickFixture f, int id) {
+        var packet = new ClientboundContainerClose(id);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.CONTAINER_CLOSE, packet, false);
+        f.player.openWindow.onServerWindow(event, id, MenuType.GENERIC_9x6);
+        event.getTasksAfterSend().forEach(Runnable::run);
+        return f.player.lastTransactionSent.get();
+    }
+
     /** A survivor standing at {@code x} beside a nether portal column at block x 1, two client ticks later. */
     private static JavaTickFixture standingBesidePortalColumn(double x) throws Exception {
         var f = new JavaTickFixture();
@@ -121,14 +146,19 @@ class MultiActionsRNetherPortalTest {
     }
 
     /** A window-0 click with the inventory open; the check's violations after it. */
-    @SuppressWarnings("unchecked")
     private static double clickViolations(JavaTickFixture f) {
-        var click = new InventoryClick(0, 0, 20, 0, WindowClickType.PICKUP, Map.of(), SimItemStack.EMPTY);
+        double violations = violationsAfterClick(f, 0);
+        f.player.openWindow.onClientOpenOrCloseWindow(true);
+        return violations;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static double violationsAfterClick(JavaTickFixture f, int window) {
+        var click = new InventoryClick(window, 0, 20, 0, WindowClickType.PICKUP, Map.of(), SimItemStack.EMPTY);
         var type = (PacketType<InventoryClick>)
                 f.fixture.registrar.scanner().runtime().typeForRecord(InventoryClick.class);
         var check = f.player.checkManager.getListener(MultiActionsR.class);
         check.onAction(new PacketReceiveEvent<>(f.fixture.user, ConnectionPhase.PLAY, type, click), f.player, click);
-        f.player.openWindow.onClientOpenOrCloseWindow(true);
         return check.getViolations();
     }
 }

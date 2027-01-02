@@ -134,6 +134,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private static final double TELEPORT_GROUND_UNCERTAIN_DISTANCE_SQ = 4.0E-8;
     private static final double TRAVEL_DEBUG_DISTANCE_SQR = 1.0;
     private static final double TRAVEL_FLAG_DISTANCE_SQR = 400.0;
+    /** LivingEntity#updateFallFlyingMovement keeps the most of a speed. */
+    private static final double LEAST_DRAG = 0.99;
     // LevelLoadTracker stops waiting after CLIENT_WAIT_TIMEOUT_MS (30 s) and LEVEL_LOAD_CLOSE_DELAY_MS (0.5 s).
     private static final int MAX_LOADING_LEVEL_TICKS = 610;
     /** The most starts one prediction simulates. */
@@ -162,9 +164,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private @Nullable SimulationContext collidedContext;
     /**
      * The squared length of the largest carried starting velocity, recorded by a commit whose prediction was neither
-     * flagged nor exempt, else zero: a carry derived from a move the prediction refused never lengthens the next move.
+     * flagged nor exempt: a carry derived from a move the prediction refused never lengthens the next move. Any other
+     * long move carries no more than {@link #longMoveCarrySqr}, and a shorter or desynced one zero.
      */
     private double trustedCarrySqr;
+    /** The most the move being predicted may carry into the next one unjudged when it is long, else zero. */
+    private double longMoveCarrySqr;
     /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
     private MainSupportingBlockData supportAfterCorrection;
     /** The committed tick's LivingEntity#checkAutoSpinAttack certainly hit, so the next tick starts from the rebound. */
@@ -1501,6 +1506,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     /**
+     * What a long move the prediction leaves unjudged may carry on: a single velocity the server sent, or the carry it
+     * started with after the least drag of the travel methods. No sum, which an unanswered packet would add to each move.
+     */
+    private double unjudgedCarrySqr() {
+        return Math.max(
+                Math.max(
+                        maxPacketVelocitySqr(this.player.checkManager.getKnockbackHandler()),
+                        maxPacketVelocitySqr(this.player.checkManager.getExplosionHandler())),
+                this.trustedCarrySqr * LEAST_DRAG * LEAST_DRAG);
+    }
+
+    /**
      * The length of the push TridentItem#releaseUsing adds to the delta movement on this tick's released spin: the
      * trident_spin_attack_strength of the released trident, 1.5 plus 0.75 per riptide level above the first.
      */
@@ -1573,6 +1590,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.getSetbackTeleportUtil().executeViolationSetback(crashCheck);
             return null;
         } else {
+            this.longMoveCarrySqr = length > 400.0 ? this.unjudgedCarrySqr() : 0.0;
             boolean flyingThroughTravel = this.keepsFlyingThroughTravel(onGround);
             boolean predictionOnGround = this.movementStartOnGround(onGround);
             this.player.onGround = predictionOnGround;
@@ -1611,6 +1629,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
                 setbackUtil.executeForceResync("sim desync");
                 result.exempt();
+                this.longMoveCarrySqr = 0.0;
                 this.lastOnGround = DesyncStatus.fromBoolean(onGround);
             }
             if (!this.player.isBedrockMovement() && authoredMovementFrame == null) {
@@ -1773,7 +1792,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
                 if (result.isKeptFloorWorld()) {
                     this.player.compensatedWorld.showKeptFloor(
-                            (int) result.getSimulationContext().getEnd().y);
+                            result.getSimulationContext().getEnd().y);
                 }
                 this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
                 this.player.compensatedWorld.setRestView(result.isClientRestWorld());
@@ -1861,12 +1880,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         } else {
             this.applyProfileCommit(preparedCommit);
         }
-        this.trustedCarrySqr = !result.isExempt() && result.getFlags().isEmpty()
-                ? maxLengthSqr(this.validPlayerStartingVels)
-                : 0.0;
+        double carrySqr = maxLengthSqr(this.validPlayerStartingVels);
+        boolean judged = !result.isExempt() && result.getFlags().isEmpty();
+        this.trustedCarrySqr = judged ? carrySqr : Math.min(carrySqr, this.longMoveCarrySqr);
+        this.longMoveCarrySqr = 0.0;
     }
 
     private void updatePoseAfterTravel(PredictionResult result, Pose heldPoseOutOfSwim) {
+        // A rider's pose follows its own tick at its seat, which recordRideTick runs.
+        if (!this.player.isBedrockMovement() && this.player.inVehicle()) {
+            this.player.refreshPlayerPose(this.player.pose);
+            this.player.swimState.onPoseUpdated(null);
+            return;
+        }
         // Player#updatePlayerPose tests the same ClientLevel the player just moved in. A correction can put the
         // player below a placement whose acknowledgement has not yet removed it from that level.
         boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
@@ -2111,7 +2137,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */
     public void beginRide() {
         this.startingVelsBeforeRide = new HashSet<>(this.validPlayerStartingVels);
-        // Entity#startRiding sets the standing pose before the first passenger tick.
+        this.standForRide();
+    }
+
+    /**
+     * Entity#startRiding sets the standing pose, which the next passenger tick replaces. Every passenger list runs it
+     * again for the riders it names.
+     */
+    public void standForRide() {
         this.player.refreshPlayerPose(Pose.STANDING);
         this.player.swimState.onPoseUpdated(null);
     }
@@ -2513,6 +2546,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.checkManager.getListener(JavaAutoJump.class).onExemptNoPositionTick(result);
             // An exempt tick completes no prediction, yet the client's tick still passes.
             this.player.lastInstanceManager.tick();
+            // Player#tick ends with updatePlayerPose in every tick, here where the client last reported itself.
+            if (!this.player.inVehicle()) this.player.refreshPlayerPose();
             if (!this.player.cameraEntity.isSelf()) this.consumeStuckSpeedUnpredicted();
             else this.settleStuckSpeedOfUnjudgedTick(result, flyingThroughTravel);
             if (this.player.isFlying) this.lastFlying.reset();
@@ -3152,7 +3187,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         stepCollisionMemo.open(memoise);
         collisionProbe.openGatherMemo(memoise);
         world.setInFlightView(true);
-        world.showKeptFloor((int) end.y);
+        world.showKeptFloor(end.y);
         try {
             PredictionResult kept = predictBorderWalls(
                     player,

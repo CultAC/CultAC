@@ -13,6 +13,7 @@ import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 
 public class SwimSpaceShift implements UncertaintyHandler {
+    public static final String REASON = "swim space";
     private static final String THRESHOLD_REASON = "Inertia threshold";
     private static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
@@ -37,7 +38,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
             if (VelocityTransformer.jumpsInLiquid(player, context) || start.hasReason(LIQUID_JUMP_REASON)) return start;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
             double jump = maxJump(player, context, lastResult, start);
-            return start.withY(CultMath.clamp(end.y, baseY, baseY + jump), "swim space");
+            return start.withY(CultMath.clamp(end.y, baseY, baseY + jump), REASON);
         } else if (context.isSneaking()) {
             double sinkY = sunk(player, context, start.y, carryCutBeforeSink(context, start), start);
             return start.withY(CultMath.clamp(end.y, start.y, sinkY), "swim sneak");

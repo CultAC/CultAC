@@ -1025,8 +1025,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onProjectilePower(
             PacketSendEvent<ClientboundProjectilePower> event, CultPlayer player, ClientboundProjectilePower packet) {
         if (player.isBedrockMovement()) return;
-        ClientVersion version = player.getClientVersion();
-        if (version != ClientVersion.V_1_21_11 && version.isOlderThan(ClientVersion.V_26_2)) return;
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) return;
         int entityId = packet.entityId();
         double accelerationPower = packet.accelerationPower();
         whenHandled(event, entityProof(), () -> {
@@ -1618,11 +1617,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             // Player#handleEntityEvent(9) calls completeUsingItem. The client never completes timed
             // consumption autonomously. Group the event and proof so its replacement is before one
             // precise client tick, retaining only the unreported selected-slot/active-use ambiguity.
+            if (player.usesModernJavaItemUse())
+                player.latencyUtils.addRealTimeTaskNow(player.clientItemUse::stopReachable);
             var proof = trailingProof(event, List.of());
             player.itemUseBurst.serverComplete(proof);
             if (player.usesModernJavaItemUse()) player.clientItemUse.completionSent();
             Runnable apply = () -> {
                 if (player.usesModernJavaItemUse()) {
+                    player.clientItemUse.stopHandled();
                     player.clientItemUse.completionHandled();
                     var main = player.getInventory().getHandItem(Hand.MAIN_HAND);
                     var off = player.getInventory().getHandItem(Hand.OFF_HAND);
@@ -1848,11 +1850,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             } else if (mountsLocalPlayer) {
                 player.horseMountLook.clear();
             }
-            if (mountsLocalPlayer
-                    && mounted != null
-                    && !player.isBedrockMovement()
-                    && !player.compensatedEntities.getSelf().inVehicle()) {
-                player.checkManager.getSimulationProcessor().beginRide();
+            if (mountsLocalPlayer && mounted != null && !player.isBedrockMovement()) {
+                var simulation = player.checkManager.getSimulationProcessor();
+                if (!player.compensatedEntities.getSelf().inVehicle()) simulation.beginRide();
+                else if (!player.compensatedEntities.ridesIndirectly(mounted, player.compensatedEntities.getSelf()))
+                    simulation.standForRide();
             }
             player.compensatedEntities.vehicles.applyVehiclePassengers(vehicleId, passengers);
             if (mountsLocalPlayer) {

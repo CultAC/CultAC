@@ -9,8 +9,10 @@ import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundKeepAlive;
@@ -26,6 +28,8 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** Items a mod throws for the player flag; a vanilla client's uses do not. */
 class AutoclickerThrowTest {
@@ -57,9 +61,10 @@ class AutoclickerThrowTest {
         }
     }
 
-    @Test
-    void cadenceCaseC() throws Exception {
-        try (var f = new JavaTickFixture()) {
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_26_3", "V_26_4", "V_26_4_1"})
+    void cadenceCaseC(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             var c = new Client(f, BOTTLE);
             for (int t = 0; t < 63; t++) c.tick(t % 21 == 0 ? Throw.TAIL : Throw.NONE, true);
             c.idle(IDLE + 1);

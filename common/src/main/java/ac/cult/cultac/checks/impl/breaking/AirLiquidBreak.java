@@ -97,6 +97,7 @@ public class AirLiquidBreak extends Check implements BlockBreakListener {
                         && !(player.getInventory().getHeldItem().getItem() == ItemTypes.LIGHT
                                 || player.getInventory().getOffHand().getItem() == ItemTypes.LIGHT))
                 || DataTables.defaults().registry().facts(block).has(StateFacts.AIR)
+                        && !player.compensatedWorld.lacksColumn(blockBreak.position)
                 || BlockIds.is(block, BlockIds.WATER)
                 || BlockIds.is(block, BlockIds.LAVA)
                 || BlockIds.is(block, BlockIds.BUBBLE_COLUMN)

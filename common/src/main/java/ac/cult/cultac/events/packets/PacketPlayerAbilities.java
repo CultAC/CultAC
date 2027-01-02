@@ -51,7 +51,7 @@ public class PacketPlayerAbilities extends CultProcessor implements CheckListene
 
         int preceding = player.lastTransactionSent.get();
         Runnable flight = () -> {
-            player.canFly = packet.canFly();
+            player.setCanFly(packet.canFly());
             player.isFlying = packet.flying();
             player.flySpeed = packet.flyingSpeed();
         };
