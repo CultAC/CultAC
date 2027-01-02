@@ -5,6 +5,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.packet.InventoryPackets.EquipmentEntry;
@@ -1368,13 +1369,18 @@ public class CompensatedEntities {
      */
     public void onRejectedTickEnd() {
         if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        List<PacketEntity> riders = new ArrayList<>();
+        List<SimpleCollisionBox> riderBoxes = new ArrayList<>();
+        simulation.findRidersTickingAfterRide(riders, riderBoxes);
         vehicles.recordItemSteering();
         player.packetEntityReplication.tickOwnVehicle();
         vehicles.endUncontrolledRootTick(selfRidingRoot());
         updatePassengerPositions();
-        player.checkManager.getSimulationProcessor().recordRideTick();
+        simulation.recordRideTick();
         seatOwnHeldRiders();
         recordRideTickSeat();
+        if (rideTickSeat != null) simulation.recordPushesAfterRide(rideTickSeat, riders, riderBoxes);
     }
 
     /** The ride tick that seated the local player seated the other riders of its root too. */

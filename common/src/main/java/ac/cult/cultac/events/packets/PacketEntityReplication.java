@@ -582,6 +582,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
         var simulation = player.checkManager.getSimulationProcessor();
         boolean loading = simulation.beginLoadingLevelTick();
+        boolean rides = !player.isBedrockMovement() && player.compensatedEntities.playerEntity.getRiding() != null;
+        List<PacketEntity> riders = rides ? new ArrayList<>() : List.of();
+        List<SimpleCollisionBox> riderBoxes = rides ? new ArrayList<>() : List.of();
+        if (rides) simulation.findRidersTickingAfterRide(riders, riderBoxes);
         tickEntityInterpolationAtClientTickEnd(
                 holdsEntitiesAfterUnsentTravel(), receivedClientTickEnd(), entity -> true);
         player.compensatedEntities.tickUntrackedRiderInterpolations();
@@ -589,6 +593,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         player.compensatedEntities.vehicles.onClientTickEnd();
         simulation.recordRideTick();
         player.compensatedEntities.recordRideTickSeat();
+        Vec3 seat = player.compensatedEntities.lastRideTickSeat();
+        if (rides && seat != null) simulation.recordPushesAfterRide(seat, riders, riderBoxes);
         player.compensatedEntities.vehicles.updateServerControlledSafeSetbackPositionOnTickEnd();
         if (loading) simulation.finishLoadingLevelTick();
         transformTick++;
@@ -2234,7 +2240,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
         // Leaving the vehicle reseeds from the velocity the player held; the resync's zero motion follows it.
         if (resync == DismountResync.NONE) simulation.seedRideTickVelocity();
-        else simulation.seedStartingVelocity(player.compensatedEntities.playerEntity.deltaMovement);
+        else simulation.resyncRideTickVelocity(player.compensatedEntities.playerEntity.deltaMovement);
         simulation.endRide();
     }
 

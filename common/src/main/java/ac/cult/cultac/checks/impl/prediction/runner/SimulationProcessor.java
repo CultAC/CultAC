@@ -207,6 +207,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean lastMovementWasSetback = false;
     CarriedPush carriedPush = CarriedPush.IDENTITY;
     SimpleCollisionBox pushesWhileLoadingLevel = null;
+    /** What pushed the rider after its last Entity#rideTick, which a dismount keeps until the next travel. */
+    private RiderPushes riderPushes = RiderPushes.NONE;
     // Until the travel after the teleport that turned the velocity; null when the packets show the turn.
     private @Nullable KeptVelocityTurn keptVelocityTurn;
     int ticksWhileLoadingLevel = 0;
@@ -2149,6 +2151,24 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.swimState.onPoseUpdated(null);
     }
 
+    /** The entities that pushed a rider after its Entity#rideTick, and the x/z range of their pushes. */
+    public record RiderPushes(int pushers, SimpleCollisionBox pushes) {
+        public static final RiderPushes NONE = new RiderPushes(0, new SimpleCollisionBox(0, 0, 0, 0, 0, 0));
+    }
+
+    public void findRidersTickingAfterRide(List<PacketEntity> riders, List<SimpleCollisionBox> boxes) {
+        this.worldStageBuilder.findRidersTickingAfterRide(this.player, riders, boxes);
+    }
+
+    public void recordPushesAfterRide(Vec3 seat, List<PacketEntity> riders, List<SimpleCollisionBox> boxes) {
+        this.riderPushes = this.worldStageBuilder.pushesAfterRide(this.player, seat, riders, boxes);
+    }
+
+    /** The pushes the first travel after a dismount starts with; null while the last travel's pushes are carried. */
+    public @Nullable RiderPushes getRiderPushes() {
+        return this.rideTicksSinceLastPrediction ? this.riderPushes : null;
+    }
+
     /** Records whether this client tick ran the local player's Entity#rideTick. */
     public void recordRideTick() {
         this.rideTicked =
@@ -2190,7 +2210,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /** A set_entity_motion of the local passenger after its last Entity#rideTick sets the delta a dismount keeps. */
     public void replaceRideTickVelocity(Vec3 velocity) {
-        if (this.rideTicked) this.passengerRideTick.setMotion(velocity);
+        if (!this.rideTicked) return;
+        this.passengerRideTick.setMotion(velocity);
+        this.riderPushes = RiderPushes.NONE;
     }
 
     /** The delta movements the passenger can hold: what its last Entity#rideTick left, else its own from foot. */
@@ -2215,6 +2237,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.seedStartingVelocities(velocities);
     }
 
+    /** Seeds the set_entity_motion of a dismount resync, which replaces what the last Entity#rideTick left. */
+    public void resyncRideTickVelocity(Vec3 velocity) {
+        this.seedStartingVelocity(velocity);
+        this.riderPushes = RiderPushes.NONE;
+    }
+
     /** Carries what the last ride tick can have left once the player leaves its vehicle; with none, the on-foot carry stays. */
     public void endRide() {
         this.startingVelsBeforeRide = null;
@@ -2222,6 +2250,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.recordLeftVehicle();
         this.rideTicked = false;
         this.rideTicksSinceLastPrediction = true;
+        this.carriedPush = CarriedPush.IDENTITY;
         this.dismountStuckSpeeds = this.rideTickStuckSpeeds;
         if (this.profileCarry instanceof JavaPredictionCarry carry) {
             // LivingEntity#rideTick resets the fall distance after every passenger tick.
