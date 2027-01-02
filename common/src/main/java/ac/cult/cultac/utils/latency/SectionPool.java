@@ -2,7 +2,6 @@ package ac.cult.cultac.utils.latency;
 
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import io.netty.buffer.ByteBuf;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -37,7 +36,10 @@ public final class SectionPool {
      */
     public static final LongAdder sharedCloneCounter = new LongAdder();
 
-    private List<CachedSection> nonUniformSections;
+    /** Every element is a pooled section; replaced, never written, and null when there is none. */
+    private CachedSection[] nonUniformSections;
+    /** The players' columns that hold this position, under this pool's lock. */
+    int references;
 
     SectionPool() {}
 
@@ -171,8 +173,8 @@ public final class SectionPool {
         }
         int copiedAt = PalettedSection.NO_WORD_COPY;
         int compared = 0;
-        for (int i = 0, size = nonUniformSections.size(); i < size; i++) {
-            CachedSection pooled = nonUniformSections.get(i);
+        for (int i = 0, size = nonUniformSections.length; i < size; i++) {
+            CachedSection pooled = nonUniformSections[i];
             if (pooled.wireFingerprint() != fingerprint) continue;
             compared++;
             PalettedSection states = pooled.states();
@@ -257,7 +259,7 @@ public final class SectionPool {
         }
 
         synchronized (this) {
-            if (nonUniformSections == null || nonUniformSections.isEmpty()) {
+            if (nonUniformSections == null) {
                 return addNonUniformSectionDirectly(section, true);
             }
 
@@ -266,8 +268,8 @@ public final class SectionPool {
             }
 
             int hash = section.cachedContentHash();
-            for (int i = 0, size = nonUniformSections.size(); i < size; i++) {
-                CachedSection candidate = nonUniformSections.get(i);
+            for (int i = 0, size = nonUniformSections.length; i < size; i++) {
+                CachedSection candidate = nonUniformSections[i];
                 if (!candidate.hasCachedContentHash()) {
                     candidate.cacheContentHash(candidate.states().contentHash());
                 }
@@ -300,7 +302,7 @@ public final class SectionPool {
 
         synchronized (this) {
             int startIndex = Math.max(0, startComparisonIndex);
-            if (nonUniformSections == null || startIndex >= nonUniformSections.size()) {
+            if (nonUniformSections == null || startIndex >= nonUniformSections.length) {
                 return new ReinternResult(addNonUniformSectionDirectly(section, retainReference), true, 0);
             }
 
@@ -309,12 +311,12 @@ public final class SectionPool {
             }
 
             int hash = section.cachedContentHash();
-            for (int i = startIndex; i < nonUniformSections.size(); i++) {
+            for (int i = startIndex; i < nonUniformSections.length; i++) {
                 if (!comparisonBudget.consumeAttemptedComparison()) {
                     return new ReinternResult(section, false, i);
                 }
 
-                CachedSection candidate = nonUniformSections.get(i);
+                CachedSection candidate = nonUniformSections[i];
                 if (!ensureContentHash(candidate, comparisonBudget)) {
                     return new ReinternResult(section, false, i);
                 }
@@ -338,15 +340,17 @@ public final class SectionPool {
     }
 
     private CachedSection addNonUniformSectionDirectly(CachedSection section, boolean retainReference) {
-        if (nonUniformSections == null) {
-            nonUniformSections = new ArrayList<>(2);
-        }
+        section.states().pack();
         section.markShared();
         section.clearPoolReferences();
         if (retainReference) {
             section.retainPoolReference();
         }
-        nonUniformSections.add(section);
+        int held = nonUniformSections == null ? 0 : nonUniformSections.length;
+        var grown = new CachedSection[held + 1];
+        if (held != 0) System.arraycopy(nonUniformSections, 0, grown, 0, held);
+        grown[held] = section;
+        nonUniformSections = grown;
         return section;
     }
 
@@ -397,7 +401,7 @@ public final class SectionPool {
     }
 
     synchronized int nonUniformPoolSize() {
-        return nonUniformSections == null ? 0 : nonUniformSections.size();
+        return nonUniformSections == null ? 0 : nonUniformSections.length;
     }
 
     public static int globalNonUniformPoolSize() {
@@ -458,8 +462,8 @@ public final class SectionPool {
             return -1;
         }
 
-        for (int i = 0; i < nonUniformSections.size(); i++) {
-            if (nonUniformSections.get(i) == section) {
+        for (int i = 0; i < nonUniformSections.length; i++) {
+            if (nonUniformSections[i] == section) {
                 return i;
             }
         }
@@ -467,12 +471,16 @@ public final class SectionPool {
     }
 
     private void removePooledSection(int sectionIndex, CachedSection section) {
-        nonUniformSections.remove(sectionIndex);
+        int left = nonUniformSections.length - 1;
+        CachedSection[] kept = null;
+        if (left != 0) {
+            kept = new CachedSection[left];
+            System.arraycopy(nonUniformSections, 0, kept, 0, sectionIndex);
+            System.arraycopy(nonUniformSections, sectionIndex + 1, kept, sectionIndex, left - sectionIndex);
+        }
+        nonUniformSections = kept;
         section.clearPoolReferences();
         section.markPrivate();
-        if (nonUniformSections.isEmpty()) {
-            nonUniformSections = null;
-        }
     }
 
     private static boolean ensureContentHash(CachedSection section, ComparisonBudget comparisonBudget) {
@@ -490,8 +498,10 @@ public final class SectionPool {
     private static boolean contentEquals(CachedSection a, CachedSection b) {
         if (a.isEmpty() != b.isEmpty()) return false;
         if (a.fluidCount() != b.fluidCount()) return false;
-        if (a.isEmpty() && !a.hasFluid() && !a.maybeHas(CachedSection::isNotAir) && !b.maybeHas(CachedSection::isNotAir))
-            return true;
+        if (a.isEmpty()
+                && !a.hasFluid()
+                && !a.maybeHas(CachedSection::isNotAir)
+                && !b.maybeHas(CachedSection::isNotAir)) return true;
 
         return a.states().sameContents(b.states());
     }

@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.latency;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,17 +24,13 @@ final class SectionPoolRegistry {
             Dimension pools = poolsByDimension.computeIfAbsent(dimension, name -> new Dimension());
             synchronized (pools) {
                 if (pools.retired) continue;
-                return pools.entry(chunkX, sectionIndex, chunkZ).pool;
+                return pools.entry(chunkX, sectionIndex, chunkZ);
             }
         }
     }
 
     static SectionPool[] forSections(
-            String dimension,
-            int chunkX,
-            int chunkZ,
-            CompensatedWorld.CachedSection[] sections,
-            SectionPool[] reuse) {
+            String dimension, int chunkX, int chunkZ, CompensatedWorld.CachedSection[] sections, SectionPool[] reuse) {
         SectionPool[] found =
                 reuse != null && reuse.length >= sections.length ? reuse : new SectionPool[sections.length];
         while (true) {
@@ -41,13 +38,58 @@ final class SectionPoolRegistry {
             synchronized (pools) {
                 if (pools.retired) continue;
                 for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-                    found[sectionIndex] = sections[sectionIndex] != null
-                            ? pools.entry(chunkX, sectionIndex, chunkZ).pool
-                            : null;
+                    found[sectionIndex] =
+                            sections[sectionIndex] != null ? pools.entry(chunkX, sectionIndex, chunkZ) : null;
                 }
                 return found;
             }
         }
+    }
+
+    /**
+     * The array of these heights that other players' columns at this position hold; {@code heights} itself, which
+     * nobody may write any more, when none does.
+     */
+    static long[] sharedHeights(String dimension, int chunkX, int chunkZ, long[] heights) {
+        Dimension pools = poolsByDimension.get(dimension);
+        if (pools == null) return heights;
+        synchronized (pools) {
+            Column column = pools.columns.get(Columns.key(chunkX, chunkZ));
+            if (column == null) return heights;
+            if (!Arrays.equals(column.heights, heights)) column.heights = heights;
+            return column.heights;
+        }
+    }
+
+    /** As {@link #sharedHeights}, for an array of the very same interned sections. */
+    static CompensatedWorld.CachedSection[] sharedSections(
+            String dimension, int chunkX, int chunkZ, CompensatedWorld.CachedSection[] sections) {
+        Dimension pools = poolsByDimension.get(dimension);
+        if (pools == null) return sections;
+        synchronized (pools) {
+            Column column = pools.columns.get(Columns.key(chunkX, chunkZ));
+            if (column == null) return sections;
+            if (!sameElements(column.sections, sections)) column.sections = sections;
+            return column.sections;
+        }
+    }
+
+    /** As {@link #sharedHeights}, for an array of the very same immutable biome sections. */
+    static PalettedSection[] sharedBiomes(String dimension, int chunkX, int chunkZ, PalettedSection[] biomes) {
+        Dimension pools = poolsByDimension.get(dimension);
+        if (pools == null) return biomes;
+        synchronized (pools) {
+            Column column = pools.columns.get(Columns.key(chunkX, chunkZ));
+            if (column == null) return biomes;
+            if (!sameElements(column.biomes, biomes)) column.biomes = biomes;
+            return column.biomes;
+        }
+    }
+
+    private static boolean sameElements(Object[] held, Object[] offered) {
+        if (held == null || held.length != offered.length) return false;
+        for (int i = 0; i < held.length; i++) if (held[i] != offered[i]) return false;
+        return true;
     }
 
     static void retainChunk(String dimension, int chunkX, int chunkZ, int sectionCount) {
@@ -56,8 +98,8 @@ final class SectionPoolRegistry {
             synchronized (pools) {
                 if (pools.retired) continue;
                 for (int sectionIndex = 0; sectionIndex < sectionCount; sectionIndex++) {
-                    PoolEntry retained = pools.entry(chunkX, sectionIndex, chunkZ);
-                    synchronized (retained.pool) {
+                    SectionPool retained = pools.entry(chunkX, sectionIndex, chunkZ);
+                    synchronized (retained) {
                         retained.references++;
                     }
                 }
@@ -73,12 +115,12 @@ final class SectionPoolRegistry {
             if (pools.retired) return;
             Column column = pools.columns.get(Columns.key(chunkX, chunkZ));
             if (column != null) {
-                AtomicReferenceArray<PoolEntry> entries = column.entries;
+                AtomicReferenceArray<SectionPool> entries = column.entries;
                 for (int sectionIndex = 0; sectionIndex < Math.min(sectionCount, entries.length()); sectionIndex++) {
-                    PoolEntry entry = entries.get(sectionIndex);
+                    SectionPool entry = entries.get(sectionIndex);
                     if (entry == null) continue;
                     boolean released;
-                    synchronized (entry.pool) {
+                    synchronized (entry) {
                         released = --entry.references <= 0;
                     }
                     if (released) pools.remove(column, chunkX, sectionIndex, chunkZ);
@@ -93,30 +135,29 @@ final class SectionPoolRegistry {
 
     static boolean tryMakeExclusiveForMutation(
             String dimension, int chunkX, int sectionIndex, int chunkZ, CompensatedWorld.CachedSection section) {
-        PoolEntry entry = find(dimension, chunkX, sectionIndex, chunkZ);
+        SectionPool entry = find(dimension, chunkX, sectionIndex, chunkZ);
         if (entry == null) return false;
 
-        synchronized (entry.pool) {
-            return entry.references == 1 && entry.pool.detachForSingleReferenceMutation(section);
+        synchronized (entry) {
+            return entry.references == 1 && entry.detachForSingleReferenceMutation(section);
         }
     }
 
     static void releaseSectionReference(
             String dimension, int chunkX, int sectionIndex, int chunkZ, CompensatedWorld.CachedSection section) {
-        PoolEntry entry = find(dimension, chunkX, sectionIndex, chunkZ);
+        SectionPool entry = find(dimension, chunkX, sectionIndex, chunkZ);
         if (entry != null) {
-            entry.pool.releaseSectionReference(section);
+            entry.releaseSectionReference(section);
         }
     }
 
     static SectionPool existing(String dimension, int chunkX, int sectionIndex, int chunkZ) {
         if (dimension == null) return null;
-        PoolEntry entry = find(dimension, chunkX, sectionIndex, chunkZ);
-        return entry == null ? null : entry.pool;
+        return find(dimension, chunkX, sectionIndex, chunkZ);
     }
 
     /** The pool entry at a section position, read without the dimension's lock. */
-    private static PoolEntry find(String dimension, int chunkX, int sectionIndex, int chunkZ) {
+    private static SectionPool find(String dimension, int chunkX, int sectionIndex, int chunkZ) {
         Dimension pools = poolsByDimension.get(dimension);
         return pools == null ? null : pools.find(chunkX, sectionIndex, chunkZ);
     }
@@ -124,8 +165,8 @@ final class SectionPoolRegistry {
     static int globalNonUniformPoolSize() {
         int total = 0;
         for (Dimension pools : poolsByDimension.values()) {
-            for (PoolEntry entry : pools.entries()) {
-                total += entry.pool.nonUniformPoolSize();
+            for (SectionPool entry : pools.entries()) {
+                total += entry.nonUniformPoolSize();
             }
         }
         return total;
@@ -148,8 +189,8 @@ final class SectionPoolRegistry {
     static int totalReferences() {
         int total = 0;
         for (Dimension pools : poolsByDimension.values()) {
-            for (PoolEntry entry : pools.entries()) {
-                synchronized (entry.pool) {
+            for (SectionPool entry : pools.entries()) {
+                synchronized (entry) {
                     total += entry.references;
                 }
             }
@@ -161,9 +202,9 @@ final class SectionPoolRegistry {
         List<SectionPool.DimensionStats> stats = new ArrayList<>();
         for (var dimensionEntry : poolsByDimension.entrySet()) {
             int references = 0;
-            List<PoolEntry> entries = dimensionEntry.getValue().entries();
-            for (PoolEntry poolEntry : entries) {
-                synchronized (poolEntry.pool) {
+            List<SectionPool> entries = dimensionEntry.getValue().entries();
+            for (SectionPool poolEntry : entries) {
+                synchronized (poolEntry) {
                     references += poolEntry.references;
                 }
             }
@@ -179,23 +220,23 @@ final class SectionPoolRegistry {
      */
     private static final class Dimension {
         private final Columns columns = new Columns();
-        private final ConcurrentHashMap<SectionCoordinate, PoolEntry> belowZero = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<SectionCoordinate, SectionPool> belowZero = new ConcurrentHashMap<>();
         private int size;
         private boolean retired;
 
-        PoolEntry find(int chunkX, int sectionIndex, int chunkZ) {
+        SectionPool find(int chunkX, int sectionIndex, int chunkZ) {
             if (sectionIndex < 0) return belowZero.get(new SectionCoordinate(chunkX, sectionIndex, chunkZ));
             Column column = columns.get(Columns.key(chunkX, chunkZ));
             if (column == null) return null;
-            AtomicReferenceArray<PoolEntry> entries = column.entries;
+            AtomicReferenceArray<SectionPool> entries = column.entries;
             return sectionIndex >= entries.length() ? null : entries.get(sectionIndex);
         }
 
-        PoolEntry entry(int chunkX, int sectionIndex, int chunkZ) {
+        SectionPool entry(int chunkX, int sectionIndex, int chunkZ) {
             if (sectionIndex < 0) {
-                PoolEntry entry = belowZero.get(new SectionCoordinate(chunkX, sectionIndex, chunkZ));
+                SectionPool entry = belowZero.get(new SectionCoordinate(chunkX, sectionIndex, chunkZ));
                 if (entry == null) {
-                    entry = new PoolEntry();
+                    entry = new SectionPool();
                     belowZero.put(new SectionCoordinate(chunkX, sectionIndex, chunkZ), entry);
                     size++;
                 }
@@ -209,9 +250,9 @@ final class SectionPoolRegistry {
             } else if (sectionIndex >= column.entries.length()) {
                 column.grow(sectionIndex + 1);
             }
-            PoolEntry entry = column.entries.get(sectionIndex);
+            SectionPool entry = column.entries.get(sectionIndex);
             if (entry == null) {
-                entry = new PoolEntry();
+                entry = new SectionPool();
                 column.entries.set(sectionIndex, entry);
                 column.live++;
                 size++;
@@ -226,11 +267,11 @@ final class SectionPoolRegistry {
             if (--column.live == 0) columns.remove(Columns.key(chunkX, chunkZ));
         }
 
-        synchronized List<PoolEntry> entries() {
-            List<PoolEntry> entries = new ArrayList<>(size);
+        synchronized List<SectionPool> entries() {
+            List<SectionPool> entries = new ArrayList<>(size);
             columns.forEach(column -> {
                 for (int i = 0; i < column.entries.length(); i++) {
-                    PoolEntry entry = column.entries.get(i);
+                    SectionPool entry = column.entries.get(i);
                     if (entry != null) entries.add(entry);
                 }
             });
@@ -362,24 +403,24 @@ final class SectionPoolRegistry {
 
     /** A column's pools by section index; readers see a grown array whole. */
     private static final class Column {
-        private volatile AtomicReferenceArray<PoolEntry> entries;
+        private volatile AtomicReferenceArray<SectionPool> entries;
         private int live;
+        /** What the players who received this column last hold of it; nothing writes these arrays. */
+        private long[] heights;
+
+        private CompensatedWorld.CachedSection[] sections;
+        private PalettedSection[] biomes;
 
         Column(int sections) {
             entries = new AtomicReferenceArray<>(Math.max(sections, 24));
         }
 
         void grow(int sections) {
-            AtomicReferenceArray<PoolEntry> old = entries;
-            AtomicReferenceArray<PoolEntry> grown = new AtomicReferenceArray<>(sections);
+            AtomicReferenceArray<SectionPool> old = entries;
+            AtomicReferenceArray<SectionPool> grown = new AtomicReferenceArray<>(sections);
             for (int i = 0; i < old.length(); i++) grown.set(i, old.get(i));
             entries = grown;
         }
-    }
-
-    private static final class PoolEntry {
-        private final SectionPool pool = new SectionPool();
-        private int references;
     }
 
     private record SectionCoordinate(int chunkX, int sectionIndex, int chunkZ) {}
