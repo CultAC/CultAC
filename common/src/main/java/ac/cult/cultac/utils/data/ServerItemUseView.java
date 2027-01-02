@@ -604,6 +604,8 @@ public final class ServerItemUseView {
             }
             trace(() -> "use seq=" + sequence + " " + hand(offhand) + " ignored: server already using "
                     + item(session.profile));
+            // Unless the server stopped that use meanwhile, which the flags of this hand show.
+            if (session.offhand != offhand) press(offhand, sequence, now, captured, clientCanStart, mayRefuse);
             return;
         }
         // A vanilla client cannot send a use before processing the previous stop, so the
@@ -712,27 +714,16 @@ public final class ServerItemUseView {
                 endProof(proof);
                 return;
             }
-            if (session == null || !session.serverActive()) return;
-            if (session.awaitingStart()) {
-                trace(() -> "flags clear before the client started: charged at its start");
-                endUnstarted(now, proof);
-            } else if (session.paused()) {
-                trace(() -> "flags clear: the server stops the paused use");
-                session.endAtPause(now);
-                finish(session, false);
-            } else if (session.stoppedLocally()) {
-                // The server confirms the client's local stop: neither side used the item after it.
-                trace(() -> "flags clear: server confirms the local stop at " + at(session.stopTime));
-                session.endAtLocalStop();
-                finish(session, false);
-            } else {
-                trace(() -> "flags clear at " + at(now) + ", " + proof(proof));
-                session.serverEnds(now);
-                serverEnd(proof);
-            }
+            endAtFlags(proof, now);
             return;
         }
-        if (session != null && session.serverActive()) return;
+        if (session != null && session.serverActive()) {
+            if (session.offhand == offhand) return;
+            // LivingEntity#startUsingItem is a no-op while using: the server stopped the other hand's use and started
+            // this one between two sends of the flags.
+            trace(() -> "flags use " + hand(offhand) + ": the other hand's use is over");
+            endAtFlags(proof, now);
+        }
         if (usesNothing && emptyOffhand == offhand) return;
         usesNothing = false;
         // Any clear owed by an earlier use was sent before this flag; it can no longer arrive.
@@ -823,6 +814,28 @@ public final class ServerItemUseView {
             for (int i = end + 1; i <= tick && lateEnd != null; i++)
                 lateFrameTick(arrivals[Math.floorMod(i, ARRIVALS)]);
             if (lateEnd != null && lateEnd.over(now)) settleLateEnd();
+        }
+    }
+
+    /** The server's use is over at the flags it sends {@code now}. */
+    private void endAtFlags(int proof, long now) {
+        if (session == null || !session.serverActive()) return;
+        if (session.awaitingStart()) {
+            trace(() -> "flags clear before the client started: charged at its start");
+            endUnstarted(now, proof);
+        } else if (session.paused()) {
+            trace(() -> "flags clear: the server stops the paused use");
+            session.endAtPause(now);
+            finish(session, false);
+        } else if (session.stoppedLocally()) {
+            // The server confirms the client's local stop: neither side used the item after it.
+            trace(() -> "flags clear: server confirms the local stop at " + at(session.stopTime));
+            session.endAtLocalStop();
+            finish(session, false);
+        } else {
+            trace(() -> "flags clear at " + at(now) + ", " + proof(proof));
+            session.serverEnds(now);
+            serverEnd(proof);
         }
     }
 

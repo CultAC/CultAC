@@ -432,6 +432,25 @@ class ServerItemUseViewTest {
         assertEquals(100, mealsPressed(true, false, SLOWED), 1e-6);
     }
 
+    /** The flags go from the off hand's use to the main hand's with no clear between them. */
+    @Test
+    void theFlagsOfTheOtherHandEndAUse() {
+        var h = new Harness();
+        h.view.use(true, 1, h.now, List.of());
+        h.view.serverFlags(true, true, 1, h.now);
+        h.ticks(10, SLOWED, true);
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(true, false, 2, h.now);
+        h.view.acknowledge(1, h.now);
+        h.view.acknowledge(2, h.now);
+        assertEquals(1, h.finished.size());
+        assertEquals(0, h.last().debt(), 1e-6);
+        h.ticks(10, UNSLOWED, true);
+        h.view.release(h.now);
+        assertEquals(2, h.finished.size());
+        assertEquals(10, h.last().debt(), 1e-6);
+    }
+
     /** Presses of both hands every four ticks while the client has not processed the main hand's use flag. */
     @Test
     void laterPressesOfBothHandsDoNotStartARefusedMainHandUse() {
