@@ -29,8 +29,29 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
     }
 
     public float getRiddenTickYaw(float controllerYaw) {
-        float rootYaw = clientPhysicalYaw;
-        return (rootYaw + CultMath.wrapDegrees(controllerYaw - rootYaw) * 0.08F) % 360.0F;
+        return turnedTowards(clientPhysicalYaw, controllerYaw);
+    }
+
+    private static float turnedTowards(float yaw, float controllerYaw) {
+        return (yaw + CultMath.wrapDegrees(controllerYaw - yaw) * 0.08F) % 360.0F;
+    }
+
+    /** LivingEntity#travelRidden runs tickRidden on every client, after the interpolation step and before its riders tick. */
+    @Override
+    public void onMovement(CultPlayer player, boolean highBound) {
+        super.onMovement(player, highBound);
+        if (!player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6)
+                && !isDead
+                && hasBodyArmor
+                && !staysStill
+                && !passengers.isEmpty()
+                && passengers.getFirst() instanceof PacketEntityPlayer driver) {
+            float turned = turnedTowards(interpYaw, driver.clientPhysicalYaw);
+            // InterpolationHandler#interpolate moves its target by what turned the entity since its last step.
+            if (steps > 0) packetYaw += CultMath.wrapDegrees(turned - interpYaw);
+            interpYaw = turned;
+        }
     }
 
     public Vec3 getRiddenInput(
