@@ -4,6 +4,7 @@ import ac.cult.blocksim.data.ItemComponents;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -70,6 +71,10 @@ import java.util.function.Supplier;
  * client uses, and the client keeps using after a swap (only the server swaps) or a change to a same-item stack
  * (LivingEntity#updatingUsingItem), so after the server's end it leaves the use open until the end's proof.
  *
+ * <p>Ticks that are slow themselves spread one frame over more than 10 periods without such a gap. Minecraft#runTick
+ * handles the queued packets and then runs the frame's ticks, so a frame starts at an answered ping: one of 10 ticks
+ * dropped what the time since the frame before it holds beyond 10 periods.
+ *
  * <p>Within 10 periods Minecraft#runTick runs every due tick of a late frame. One of them can end the use, and the
  * frame runs the others right behind it. The client answers a ping on the thread that runs its ticks
  * (ClientCommonPacketListenerImpl#handlePing).
@@ -124,6 +129,8 @@ public final class ServerItemUseView {
         final int firstTick;
         final List<SimItemStack> captured;
         boolean clientCanStart;
+        // The client may refuse the use even so: a bow or crossbow without an arrow it knows of.
+        boolean mayRefuse;
         long maxPeriod;
         long endedAt = Long.MIN_VALUE;
         int endTick;
@@ -143,6 +150,7 @@ public final class ServerItemUseView {
                 int firstTick,
                 List<SimItemStack> captured,
                 boolean clientCanStart,
+                boolean mayRefuse,
                 long period) {
             this.offhand = offhand;
             this.sequence = sequence;
@@ -150,6 +158,7 @@ public final class ServerItemUseView {
             this.firstTick = firstTick;
             this.captured = captured;
             this.clientCanStart = clientCanStart;
+            this.mayRefuse = mayRefuse;
             this.maxPeriod = period;
         }
     }
@@ -184,6 +193,11 @@ public final class ServerItemUseView {
         // An end the server sends charges a flag-started use from here, the confirming flag's send.
         long flagStart = Long.MIN_VALUE;
         boolean clientStarted;
+        // The client uses the stack of its acknowledged press until it processes an earlier clear, ahead of the
+        // confirming flag: its slowed ticks before that flag's proof, counted from the flag's send, pay for a use
+        // charged from there.
+        boolean usingAhead;
+        int paidAhead;
         // The client was slowed in the tick before the flag, in a use the server acknowledged ahead of that flag.
         boolean slowedAheadOfFlag;
         // The first tick end after that flag. The tick before the flag pays for the time between the two.
@@ -210,6 +224,8 @@ public final class ServerItemUseView {
         long stallFrom = Long.MIN_VALUE;
         long stallTo;
         long stallCharged;
+        // The time Minecraft#runTick dropped between two frames of the use.
+        long droppedInFrames;
         // Whether the latest stall opened in the open pause, and the pause's time its own ticks have not covered.
         boolean stalledInPause;
         long pauseTicksFree;
@@ -273,7 +289,10 @@ public final class ServerItemUseView {
 
         /** The server ends the use: a flag-started use is charged from the flag's send. */
         void serverEnds(long at) {
-            if (flagStart != Long.MIN_VALUE) start = Math.min(start, flagStart);
+            if (flagStart != Long.MIN_VALUE && flagStart < start) {
+                start = flagStart;
+                ticks += paidAhead;
+            }
             serverEnd = at;
         }
 
@@ -293,6 +312,7 @@ public final class ServerItemUseView {
          * started; the hand it starts with no longer holds the used item.
          */
         void clientStarts(long at) {
+            if (unstarted && usingAhead) paidAhead = ticks - unslowed;
             resume(at);
             if (unstarted && stoppedLocally()) {
                 stopTime = Long.MIN_VALUE;
@@ -373,10 +393,29 @@ public final class ServerItemUseView {
             return time > STALL_PERIODS * maxPeriod ? 0 : Math.min(time, maxPeriod);
         }
 
-        /** Uncharged stall time before {@code at}. */
+        /** Uncharged time before {@code at}: of the stalls, or of the full frames where that is more. */
         long stalled(long at) {
-            if (stallFrom == Long.MIN_VALUE) return stalledEarlier;
-            return stalledEarlier + Math.max(0, Math.min(at, stallTo) - stallFrom - stallCharged);
+            if (stallFrom == Long.MIN_VALUE) return Math.max(stalledEarlier, droppedInFrames);
+            return Math.max(
+                    droppedInFrames,
+                    stalledEarlier + Math.max(0, Math.min(at, stallTo) - stallFrom - stallCharged));
+        }
+
+        /** The client's frame at {@code to} ran all the ticks it may of the time since its last, at {@code from}. */
+        void fullFrame(long from, long to) {
+            if (paused() || !serverActive() && serverEnd < to) return;
+            droppedInFrames += dropped(from, to);
+        }
+
+        /** The time the use holds between two frames' starts beyond the ticks one frame runs. */
+        long dropped(long from, long to) {
+            long end = serverActive() ? to : Math.min(to, serverEnd);
+            return Math.max(0, end - usingFrom(from) - STALL_PERIODS * maxPeriod);
+        }
+
+        /** What a full frame from {@code from} to {@code to}, not booked yet, leaves out beyond {@link #stalled}. */
+        long droppedBeyondStalls(long from, long to) {
+            return Math.max(0, droppedInFrames + dropped(from, to) - stalled(serverEnd));
         }
 
         /** Whether the server ended the use inside the latest stall. */
@@ -389,6 +428,7 @@ public final class ServerItemUseView {
             slowedAheadOfFlag = false;
             stalledEarlier = 0;
             stallFrom = Long.MIN_VALUE;
+            droppedInFrames = 0;
         }
 
         void endAtLocalStop() {
@@ -439,8 +479,12 @@ public final class ServerItemUseView {
         long lastTickEnd;
         int ticks;
         double caughtUp;
+        final long frame;
+        final double frameDropped;
 
-        LateEnd(Outcome outcome, long at, long period, double due) {
+        LateEnd(Outcome outcome, long at, long period, double due, long frame, double frameDropped) {
+            this.frame = frame;
+            this.frameDropped = frameDropped;
             this.outcome = outcome;
             this.at = at;
             this.period = period;
@@ -465,6 +509,9 @@ public final class ServerItemUseView {
             return new Outcome(outcome.expected() - excluded, outcome.ticks(), outcome.unslowed(), false);
         }
     }
+
+    /** A use that ended in a frame, and the charge that frame dropped if it runs all the ticks it may. */
+    private record FrameEnd(Outcome outcome, double dropped) {}
 
     /** Use flags the server sent and the client has not processed yet. */
     private record SentFlags(int proof, boolean active, boolean offhand, long sentAt) {}
@@ -496,10 +543,19 @@ public final class ServerItemUseView {
     private long itemsMovedAt = Long.MIN_VALUE;
     private DroppedTicks droppedTicks;
     private LateEnd lateEnd;
+    private final List<FrameEnd> frameEnds = new ArrayList<>();
+    // A main hand press of this client tick that may have started the paused use.
+    private int mainPress;
+    private long mainPressAt = Long.MIN_VALUE;
     // The client's latest answer, the first of those less than one period apart, and the last before that one.
     private long answeredAt = Long.MIN_VALUE;
     private long answersFrom = Long.MIN_VALUE;
     private long answeredBefore = Long.MIN_VALUE;
+    // When the client's current frame and the one before it began, and the tick ends of each.
+    private long frameAt = Long.MIN_VALUE;
+    private long frameBefore = Long.MIN_VALUE;
+    private int frameTicks;
+    private int frameBeforeTicks;
     private boolean pendingClear;
     // When the newest entity event 9 was sent.
     private long completionSentAt = Long.MIN_VALUE;
@@ -569,35 +625,92 @@ public final class ServerItemUseView {
      * stack starts a use at this press ({@link #clientCanStart(SimItemStack, boolean)}) and is on no cooldown there.
      */
     public void use(boolean offhand, int sequence, long now, List<SimItemStack> captured, boolean clientCanStart) {
+        use(offhand, sequence, now, captured, clientCanStart, true);
+    }
+
+    /** {@code mayRefuse} is false for a stack the client certainly starts to use if {@code clientCanStart}. */
+    public void use(
+            boolean offhand,
+            int sequence,
+            long now,
+            List<SimItemStack> captured,
+            boolean clientCanStart,
+            boolean mayRefuse) {
         // Minecraft#handleKeybinds sends no press while the client is using.
         localUse = null;
+        if (offhand) mainPressAt = Long.MIN_VALUE;
+        else restartAtMainPress();
         // LivingEntity#startUsingItem is a no-op while the server is already using an item.
         if (session != null && session.serverActive()) {
             if (session.paused() && session.offhand == offhand && clientCanStart) {
-                trace(() -> "use seq=" + sequence + " restarts the paused client use");
-                finishEnded(now);
-                session.clientStarts(now);
-                session.clientStarted = true;
+                if (offhand || !mayRefuse) {
+                    restartAtPress(sequence, now);
+                } else {
+                    mainPress = sequence;
+                    mainPressAt = now;
+                }
                 return;
             }
             trace(() -> "use seq=" + sequence + " " + hand(offhand) + " ignored: server already using "
                     + item(session.profile));
+            // Unless the server stopped that use meanwhile, which the flags of this hand show.
+            if (session.offhand != offhand) press(offhand, sequence, now, captured, clientCanStart, mayRefuse);
             return;
         }
         // A vanilla client cannot send a use before processing the previous stop, so the
         // previous use's client window cannot extend past this packet.
         finishEnded(now);
         if (session != null) finishAtArrival(session, now);
+        if (offhand) mainHandPassed();
         // The late frame's remaining ticks belong to this use.
         if (clientCanStart || captured.stream().anyMatch(ServerItemUseView::clientCanStart)) settleLateEnd();
+        press(offhand, sequence, now, captured, clientCanStart, mayRefuse);
+    }
+
+    /** The main hand press of this client tick started a paused use, as no off hand press followed it. */
+    private void restartAtMainPress() {
+        if (mainPressAt == Long.MIN_VALUE) return;
+        long at = mainPressAt;
+        mainPressAt = Long.MIN_VALUE;
+        if (session != null && session.serverActive() && session.paused() && !session.offhand)
+            restartAtPress(mainPress, at);
+    }
+
+    private void restartAtPress(int sequence, long at) {
+        trace(() -> "use seq=" + sequence + " restarts the paused client use");
+        finishEnded(at);
+        session.clientStarts(at);
+        session.clientStarted = true;
+    }
+
+    private void press(
+            boolean offhand,
+            int sequence,
+            long now,
+            List<SimItemStack> captured,
+            boolean clientCanStart,
+            boolean mayRefuse) {
         if (candidates.size() == MAX_CANDIDATES) candidates.removeFirst();
-        var candidate = new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, period);
+        var candidate = new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, mayRefuse, period);
         // A clear whose proof is still unanswered reaches the client after this press.
         candidate.clearAfterPress = clearProof != NO_PROOF;
         candidates.addLast(candidate);
         trace(() -> "use seq=" + sequence + " " + hand(offhand) + " candidate, holding "
                 + captured.stream().map(SimItemStack::itemKey).toList()
                 + (clientCanStart ? "" : ", the client's stack starts no use"));
+    }
+
+    /**
+     * Minecraft#startUseItem returns once a hand's use succeeds, so an off hand press in the main hand press's client
+     * tick shows that the client's own use of the main hand failed (a bow without an arrow, food while full).
+     */
+    private void mainHandPassed() {
+        for (var it = candidates.descendingIterator(); it.hasNext(); ) {
+            Candidate main = it.next();
+            if (main.offhand) continue;
+            if (main.mayRefuse && main.firstTick == tick && main.endedAt == Long.MIN_VALUE) main.clientCanStart = false;
+            return;
+        }
     }
 
     /**
@@ -621,7 +734,6 @@ public final class ServerItemUseView {
             for (Candidate candidate : candidates)
                 if (candidate.sequence <= sequence
                         && candidate.clientCanStart
-                        && !candidate.clearAfterPress
                         && candidate.endedAt == Long.MIN_VALUE
                         && candidate.pausedAt == Long.MIN_VALUE) localUse = candidate;
         int before = candidates.size();
@@ -650,27 +762,16 @@ public final class ServerItemUseView {
                 endProof(proof);
                 return;
             }
-            if (session == null || !session.serverActive()) return;
-            if (session.awaitingStart()) {
-                trace(() -> "flags clear before the client started: charged at its start");
-                endUnstarted(now, proof);
-            } else if (session.paused()) {
-                trace(() -> "flags clear: the server stops the paused use");
-                session.endAtPause(now);
-                finish(session, false);
-            } else if (session.stoppedLocally()) {
-                // The server confirms the client's local stop: neither side used the item after it.
-                trace(() -> "flags clear: server confirms the local stop at " + at(session.stopTime));
-                session.endAtLocalStop();
-                finish(session, false);
-            } else {
-                trace(() -> "flags clear at " + at(now) + ", " + proof(proof));
-                session.serverEnds(now);
-                serverEnd(proof);
-            }
+            endAtFlags(proof, now);
             return;
         }
-        if (session != null && session.serverActive()) return;
+        if (session != null && session.serverActive()) {
+            if (session.offhand == offhand) return;
+            // LivingEntity#startUsingItem is a no-op while using: the server stopped the other hand's use and started
+            // this one between two sends of the flags.
+            trace(() -> "flags use " + hand(offhand) + ": the other hand's use is over");
+            endAtFlags(proof, now);
+        }
         if (usesNothing && emptyOffhand == offhand) return;
         usesNothing = false;
         // Any clear owed by an earlier use was sent before this flag; it can no longer arrive.
@@ -692,7 +793,9 @@ public final class ServerItemUseView {
             return;
         }
         // LocalPlayer#onSyncedDataUpdated does not restart a use the client is still running.
-        boolean clientUsing = candidate == null && localUse != null && localUse.offhand == offhand;
+        boolean usingPress = candidate == null && localUse != null && localUse.offhand == offhand;
+        boolean behindClear = usingPress && localUse.clearAfterPress;
+        boolean clientUsing = usingPress && !behindClear;
         clientStarted |= clientUsing;
         boolean tickedAhead = clientUsing && localUse.firstTick < tick;
         localUse = null;
@@ -719,6 +822,7 @@ public final class ServerItemUseView {
         session.slowedAheadOfFlag = ahead != null && ahead.offset(session.multiplier()) <= threshold;
         // LocalPlayer#onSyncedDataUpdated starts the client's use when it processes this flag.
         if (!clientStarted && proof != NO_PROOF) session.pauseUntilStarted();
+        session.usingAhead = behindClear;
         var started = session;
         if (candidate == null) {
             trace(() -> "flags use " + hand(offhand) + " without a use packet (plugin start): "
@@ -761,6 +865,28 @@ public final class ServerItemUseView {
             for (int i = end + 1; i <= tick && lateEnd != null; i++)
                 lateFrameTick(arrivals[Math.floorMod(i, ARRIVALS)]);
             if (lateEnd != null && lateEnd.over(now)) settleLateEnd();
+        }
+    }
+
+    /** The server's use is over at the flags it sends {@code now}. */
+    private void endAtFlags(int proof, long now) {
+        if (session == null || !session.serverActive()) return;
+        if (session.awaitingStart()) {
+            trace(() -> "flags clear before the client started: charged at its start");
+            endUnstarted(now, proof);
+        } else if (session.paused()) {
+            trace(() -> "flags clear: the server stops the paused use");
+            session.endAtPause(now);
+            finish(session, false);
+        } else if (session.stoppedLocally()) {
+            // The server confirms the client's local stop: neither side used the item after it.
+            trace(() -> "flags clear: server confirms the local stop at " + at(session.stopTime));
+            session.endAtLocalStop();
+            finish(session, false);
+        } else {
+            trace(() -> "flags clear at " + at(now) + ", " + proof(proof));
+            session.serverEnds(now);
+            serverEnd(proof);
         }
     }
 
@@ -1001,6 +1127,13 @@ public final class ServerItemUseView {
             answersFrom = now;
         }
         answeredAt = now;
+        if (frameAt == Long.MIN_VALUE || frameTicks > 0) {
+            settleFrameEnds(false);
+            frameBefore = frameAt;
+            frameBeforeTicks = frameTicks;
+            frameAt = now;
+            frameTicks = 0;
+        }
         if (transaction == clearProof) clearProof = NO_PROOF;
         if (!sentFlags.isEmpty()) processSentFlags(transaction, now);
         if (!ended.isEmpty()) acknowledgeEnded(transaction);
@@ -1025,7 +1158,7 @@ public final class ServerItemUseView {
                 trace(() -> "proof " + transaction + " acknowledged: the client starts a use the server already ended");
                 open.pausedAt = Long.MIN_VALUE;
                 open.rebase(open.flagStart);
-                open.ticks = 0;
+                open.ticks = open.usingAhead ? open.ticks - open.unslowed : 0;
                 open.unslowed = 0;
             }
             if (open.proof == transaction || open.proof == NO_PROOF) {
@@ -1076,20 +1209,30 @@ public final class ServerItemUseView {
 
     /** ServerboundClientTickEnd. {@code clockAtLeast} is a proven lower bound on the client's time. */
     public void tickEnd(Evidence evidence, long clockAtLeast, long now) {
+        restartAtMainPress();
         long previous = lastTickEnd;
         long gap = now - previous;
         tick++;
         lastTickEnd = now;
         history[Math.floorMod(tick, HISTORY)] = evidence;
         arrivals[Math.floorMod(tick, ARRIVALS)] = now;
+        if (++frameTicks == STALL_PERIODS
+                && frameBefore != Long.MIN_VALUE
+                && frameBeforeTicks <= STALL_PERIODS) {
+            if (session != null) session.fullFrame(frameBefore, frameAt);
+            for (Session open : ended) open.fullFrame(frameBefore, frameAt);
+            settleFrameEnds(true);
+        }
         chargeWithheldTick(now);
         lateFrameTick(now);
         long waited = waited(previous, now);
         waits[Math.floorMod(tick, ARRIVALS)] = waited;
         for (Session open : ended) {
-            if (open.paused()) continue;
-            open.arrival(previous, gap, now);
-            open.due = open.dueAfter(waited, now);
+            if (open.paused() && !open.usingAhead) continue;
+            if (!open.paused()) {
+                open.arrival(previous, gap, now);
+                open.due = open.dueAfter(waited, now);
+            }
             count(open, evidence);
         }
         if (session == null) return;
@@ -1143,9 +1286,11 @@ public final class ServerItemUseView {
         if (lateEnd == null) return;
         var settled = lateEnd.settled(charge);
         double excluded = lateEnd.outcome.expected() - settled.expected();
+        long frame = lateEnd.frame;
+        double dropped = lateEnd.frameDropped;
         lateEnd = null;
         trace(() -> String.format(Locale.ROOT, "late frame: %.2f caught up behind the use's end", excluded));
-        onFinished.accept(settled);
+        settle(settled, frame, dropped);
     }
 
     private void chargeWithheldTick(long now) {
@@ -1168,6 +1313,10 @@ public final class ServerItemUseView {
         Arrays.fill(emptied, false);
         itemsMovedAt = Long.MIN_VALUE;
         answeredAt = answersFrom = answeredBefore = Long.MIN_VALUE;
+        frameAt = frameBefore = Long.MIN_VALUE;
+        frameTicks = frameBeforeTicks = 0;
+        frameEnds.clear();
+        mainPressAt = Long.MIN_VALUE;
         completionSentAt = Long.MIN_VALUE;
         candidates.clear();
         localUse = null;
@@ -1184,6 +1333,7 @@ public final class ServerItemUseView {
 
     private void stopAtArrival(
             String cause, boolean mainHandOnly, long now, boolean lastTickMayBeLocal, boolean sentWhileUsing) {
+        restartAtMainPress();
         if (localUse != null && !(mainHandOnly && localUse.offhand)) localUse = null;
         if (!(mainHandOnly && emptyOffhand)) usesNothing = false;
         int ended = 0;
@@ -1347,8 +1497,34 @@ public final class ServerItemUseView {
             trace(() -> String.format(Locale.ROOT, "%.3f of the use's unpaid time is not tick aligned", unaligned));
         settleLateEnd();
         var outcome = new Outcome(charged - unaligned, finished.ticks, unslowed, false);
-        if (due > 0 && outcome.debt() > 0) lateEnd = new LateEnd(outcome, at, finished.maxPeriod, due);
-        else onFinished.accept(outcome);
+        double dropped = frameTicks < STALL_PERIODS
+                        && frameBefore != Long.MIN_VALUE
+                        && frameBeforeTicks <= STALL_PERIODS
+                ? finished.droppedBeyondStalls(frameBefore, frameAt) * charge / finished.maxPeriod
+                : 0;
+        if (due > 0 && outcome.debt() > 0) lateEnd = new LateEnd(outcome, at, finished.maxPeriod, due, frameAt, dropped);
+        else settle(outcome, frameAt, dropped);
+    }
+
+    /** {@code dropped} is the charge the frame that began at {@code frame} drops if it runs all the ticks it may. */
+    private void settle(Outcome outcome, long frame, double dropped) {
+        if (dropped <= 0 || outcome.debt() <= 0 || frame != frameAt) {
+            onFinished.accept(outcome);
+            return;
+        }
+        frameEnds.add(new FrameEnd(outcome, dropped));
+        if (frameTicks >= STALL_PERIODS) settleFrameEnds(true);
+    }
+
+    /** The frame of these ends is over, or ran all the ticks it may. */
+    private void settleFrameEnds(boolean full) {
+        if (frameEnds.isEmpty()) return;
+        for (FrameEnd end : frameEnds) {
+            Outcome outcome = end.outcome();
+            double dropped = full ? Math.min(end.dropped(), outcome.debt()) : 0;
+            onFinished.accept(new Outcome(outcome.expected() - dropped, outcome.ticks(), outcome.unslowed(), false));
+        }
+        frameEnds.clear();
     }
 
     private void trace(Supplier<String> message) {

@@ -26,8 +26,7 @@ public final class PacketEntityShulkerBullet extends PacketEntity {
         super.onMovement(player, tickingReliably);
         // Bedrock clients see Geyser's per-tick absolute moves, which the Geyser bridge already applies.
         if (getRiding() != null || player.isBedrockMovement()) return;
-        ClientVersion version = player.getClientVersion();
-        if (version != ClientVersion.V_1_21_11 && version.isOlderThan(ClientVersion.V_26_2)) return;
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) return;
         Vec3 delta = deltaMovement;
         if (delta.lengthSqr() == 0.0D) return;
         newPacketLocation.offset(from -> delta);

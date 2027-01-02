@@ -3,8 +3,11 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
@@ -32,6 +35,8 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
@@ -41,6 +46,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -95,6 +101,87 @@ class RiderPickSeatTest {
             assertEquals(0, hitboxes.violations, "the eye on the last seat is inside the player's box");
             attack(f, -90.0F, 0.0F);
             assertTrue(hitboxes.violations > 0, "the ride tick carried the attacker past the player");
+        }
+    }
+
+    /** Two players mount one stand between two ticks: the pick sees both where they stood. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPlayerWhoMountsWithTheAttackerIsPickedWhereItStood(ClientVersion version) throws Exception {
+        for (boolean aimsAtTheSeat : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                mountTogether(f, version);
+                float pitch = aimsAtTheSeat ? -89.0F : 0.0F;
+                f.player.lastTickYRot = pitch;
+                PlayerHitboxes hitboxes = attack(f, 0.0F, pitch);
+                assertEquals(aimsAtTheSeat ? 1 : 0, hitboxes.violations, "aims at the seat: " + aimsAtTheSeat);
+            }
+        }
+    }
+
+    /** The ride tick that seats the attacker seats the other riders, however Cult learns of it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aRideTickProvenWithoutItsTickEndSeatsTheOtherRidersToo(ClientVersion version) throws Exception {
+        for (boolean rejectedTick : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                mountTogether(f, version);
+                var entities = f.player.compensatedEntities;
+                assertNotNull(entities.getEntity(TARGET).heldSeat);
+                if (rejectedTick) {
+                    entities.onRejectedTickEnd();
+                } else {
+                    long mounted = System.nanoTime();
+                    for (int ms = 50; ms <= 2500; ms += 50)
+                        entities.pongAnswered(mounted + ms * MS, mounted + (ms + 30) * MS);
+                }
+                assertNull(entities.getEntity(TARGET).heldSeat, "rejected tick: " + rejectedTick);
+            }
+        }
+    }
+
+    private static void mountTogether(JavaTickFixture f, ClientVersion version) throws Exception {
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        f.place(STANDING, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(STAND, EntityTypeIds.ARMOR_STAND, STANDING.add(0, 1, 0), 0, 0, 0);
+        f.addRemotePlayer(TARGET, STANDING.add(0, 0, 2), GameMode.SURVIVAL);
+        f.player.checkManager.getCheck(PlayerReach.class).setEnabled(true);
+        f.player.checkManager.getCheck(PlayerHitboxes.class).setEnabled(true);
+        f.setPassengers(STAND, List.of(f.player.entityID, TARGET));
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    /**
+     * The first rider of a happy ghast leaves and the second one moves up: until its ride tick it digs from the left
+     * seat, which sees the north face of a block the front seat is past.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void aRiderThatMovesUpDigsFromItsOldSeatUntilItsRideTick(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.place(STANDING, Vec3.ZERO);
+            f.addEntity(VEHICLE, "minecraft:happy_ghast", STANDING);
+            f.addRemotePlayer(TARGET, STANDING.add(0, 4, 0), GameMode.SURVIVAL);
+            f.setPassengers(VEHICLE, List.of(TARGET, f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 2; tick++) f.rideTick();
+            var block = new BlockPos(-1, FLOOR_Y + 5, 1);
+            f.player.compensatedWorld.updateBlock(
+                    block, DataTables.defaults().registry().block("minecraft:stone").defaultState());
+            var visibility = f.player.checkManager.getListener(ClientVisibilityProcessor.class);
+
+            f.setPassengers(VEHICLE, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(visibility.blockFaceHidden(block, Direction.NORTH));
+            f.rideTick();
+            assertTrue(visibility.blockFaceHidden(block, Direction.NORTH));
         }
     }
 

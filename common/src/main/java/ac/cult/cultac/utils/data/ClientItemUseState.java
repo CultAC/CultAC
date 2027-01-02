@@ -120,6 +120,7 @@ public final class ClientItemUseState {
     // One per hand and item: the latest use_item of each, since acknowledgements are cumulative.
     private final List<Restart> restarts = new ArrayList<>(2);
     private int completionsInFlight;
+    private int stopsReachable;
     private List<SimItemStack> ended = List.of();
     private int endedFrom;
     private int endedTicks;
@@ -345,6 +346,23 @@ public final class ClientItemUseState {
     /** A ClientboundEntityEvent(9) for the local player is sent; Player#handleEntityEvent completes the use on it. */
     public void completionSent() {
         completionsInFlight++;
+    }
+
+    /**
+     * The client has answered the ping ahead of a packet that ends its use, so it may have handled that packet too;
+     * {@link #stopHandled} follows once the ping behind it proves so.
+     */
+    public void stopReachable() {
+        stopsReachable++;
+    }
+
+    public void stopHandled() {
+        stopsReachable = Math.max(0, stopsReachable - 1);
+    }
+
+    /** Whether a packet that ends the client's use may be handled while the model still holds the use. */
+    public boolean mayHaveStopped() {
+        return stopsReachable > 0;
     }
 
     public void completionHandled() {

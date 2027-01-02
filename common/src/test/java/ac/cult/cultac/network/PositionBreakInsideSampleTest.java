@@ -1,6 +1,7 @@
 package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.Mockito.mock;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -14,10 +15,13 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.BeforeAll;
@@ -110,6 +114,8 @@ class PositionBreakInsideSampleTest {
     void aDigUsesTheFaceSeenFromTheServerSelectedCamera() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(new Vec3(-1.5, JavaTickFixture.FLOOR_Y, 0.5), Vec3.ZERO);
+            f.player.compensatedWorld.updateBlock(
+                    new BlockPos(0, JavaTickFixture.FLOOR_Y + 1, 0), BlockIds.COBWEB.defaultState());
             f.addRemotePlayer(42, new Vec3(2.5, JavaTickFixture.FLOOR_Y, 0.5), GameMode.SURVIVAL);
             var check = f.player.checkManager.getCheck(PositionBreakA.class);
             check.setEnabled(true);
@@ -130,6 +136,34 @@ class PositionBreakInsideSampleTest {
             f.pongThrough(f.player.lastTransactionSent.get());
             check.onBlockBreak(dig(f.player, Direction.EAST));
             assertEquals(2, check.getViolations());
+        }
+    }
+
+    /** Minecraft#handleKeybinds opens the door and then digs with the hit result on its closed outline. */
+    @Test
+    void aDigInTheTickOfAUseTakesTheFaceThatUseClicked() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.6, JavaTickFixture.FLOOR_Y, 0.5), Vec3.ZERO);
+            var world = f.player.compensatedWorld;
+            BlockPos door = new BlockPos(0, JavaTickFixture.FLOOR_Y + 1, 0);
+            var blocks = DataTables.defaults().registry();
+            world.updateBlock(door.below(), blocks.with(state("oak_door", "half", "lower"), "facing", "east"));
+            world.updateBlock(door, blocks.with(state("oak_door", "half", "upper"), "facing", "east"));
+            int closed = world.getBlockStateIdAt(door);
+            f.tickEnd();
+            var check = f.player.checkManager.getCheck(PositionBreakA.class);
+            check.setEnabled(true);
+            f.player.checkManager.dispatchEarlyReceive(f.event(
+                    ServerboundPackets.USE_ITEM_ON,
+                    new ServerboundUseItemOn(
+                            Hand.MAIN_HAND, door, Direction.EAST, new Vec3d(0.1875, 0.5, 0.5), false, false, 1)));
+            f.useItemOn(door, Direction.EAST);
+            assertNotEquals(closed, world.getBlockStateIdAt(door));
+            f.dig(PlayerAction.START_DESTROY_BLOCK, door, Direction.EAST);
+            assertEquals(0, check.getViolations());
+            f.tickEnd();
+            f.dig(PlayerAction.START_DESTROY_BLOCK, door, Direction.EAST);
+            assertEquals(1, check.getViolations());
         }
     }
 
@@ -157,6 +191,8 @@ class PositionBreakInsideSampleTest {
             player.x = x;
             player.y = eyeY - EYE;
             player.z = z;
+            player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
+            player.compensatedWorld.updateBlock(CELL, block);
             var action = PlayerAction.START_DESTROY_BLOCK;
             player.checkManager.dispatchEarlyReceive(new PacketReceiveEvent<>(
                     player.user,

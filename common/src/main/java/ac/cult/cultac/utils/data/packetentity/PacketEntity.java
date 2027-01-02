@@ -704,17 +704,19 @@ public class PacketEntity {
     }
 
     /**
-     * Where a packet without a position interpolates this entity. On 1.21.11 and 26.2,
+     * Where a packet without a position interpolates this entity. On 1.21.11, 26.1 and 26.2,
      * ClientPacketListener#handleMoveEntity takes InterpolationHandler#position: the running target, else the entity's
      * position. A far sync's Entity#snapTo moves the codec base without ending that interpolation, so the two differ
      * until it ends. 26.3 takes the running target too, through AbstractInterpolationHandler#interpolateTo, which
-     * onPositionPath models for stepped paths without this method. Only 1.21.11 and 26.2 are modelled here: they are
-     * the InterpolationHandler clients whose ClientPacketListener this rule is verified on. Every other client takes the
+     * onPositionPath models for stepped paths without this method. Only these three are modelled here: they are the
+     * InterpolationHandler clients whose ClientPacketListener this rule is verified on. Every other client takes the
      * codec base, which equals the running target or a finished interpolation's end unless a snap moved it.
      */
     private Vec3 rotationOnlyTarget(CultPlayer player) {
         ClientVersion version = player.getClientVersion();
-        if (player.isBedrockMovement() || (version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_2)) {
+        if (player.isBedrockMovement()
+                || version.isOlderThan(ClientVersion.V_1_21_11)
+                || version.isNewerThanOrEquals(ClientVersion.V_26_3)) {
             return desyncClientPos;
         }
         ReachInterpolationData target = newPacketLocation;

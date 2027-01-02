@@ -11,8 +11,13 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.utils.collisions.ClientBlockShapes;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -34,10 +39,20 @@ class JavaMushroomRefusedInTheLightTest {
             f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);
             f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:" + item, 3));
             f.useItemOn(FLOOR, Direction.UP);
+            f.swing();
             f.tickEnd();
             assertEquals(registry.block("minecraft:" + item).defaultState(), world.getBlockStateIdAt(CELL));
 
             world.handleServerBlockUpdate(CELL, registry.block("minecraft:cocoa").defaultState(), 0);
+            List<SimpleCollisionBox> cocoa = new ArrayList<>();
+            ClientBlockShapes.visual(
+                            f.player, registry.block("minecraft:cocoa").defaultState(), CELL.x(), CELL.y(), CELL.z())
+                    .downCast(cocoa);
+            var outline = f.player.checkManager.getListener(ClientVisibilityProcessor.class).outlineBoxes(CELL);
+            assertEquals(
+                    flags == 0,
+                    outline.stream().anyMatch(box -> box.maxY == cocoa.getFirst().maxY),
+                    "A dig is judged by the outline of either block");
             f.dig(PlayerAction.START_DESTROY_BLOCK, CELL, Direction.NORTH);
             f.tickEnd();
             world.handlePredictionConfirmation(1);

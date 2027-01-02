@@ -55,6 +55,8 @@ import lombok.Getter;
 
 // Updated to support modern 1.17 protocol
 public class CompensatedInventory extends CultProcessor implements CheckListener {
+    /** Item#ABSOLUTE_MAX_STACK_SIZE. */
+    private static final int MAX_STACK_SIZE = 99;
     // "Temporarily" public for debugging
     public Inventory inventory;
     // "Temporarily" public for debugging
@@ -72,6 +74,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     private final UnsentSlotDrop unsentSlotDrop = new UnsentSlotDrop();
     private Runnable useWithDroppedStack;
     private boolean lastClickMirrored;
+    private boolean lastClickDropped;
     private int observedWindowId;
     private AbstractContainerMenu observedMenu;
     // The server menu's slot count set by its open_screen or mount screen type, 0 when the type is unknown.
@@ -255,6 +258,11 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                         && !menu.getSlot(click.slot()).getItem().isEmpty();
             default -> false;
         };
+    }
+
+    /** {@link #dropsStack} of the latest click, on the menu that click found. */
+    public boolean lastClickDropped() {
+        return lastClickDropped;
     }
 
     /**
@@ -627,6 +635,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     @CultPacketHandler
     public void onContainerClick(PacketReceiveEvent<InventoryClick> event, CultPlayer player, InventoryClick packet) {
         boolean ignoredByServer = false;
+        lastClickDropped = dropsStack(packet);
         if (player.isBedrockMovement()) {
             if (event.isCancelled()) return;
         } else {
@@ -1304,8 +1313,38 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         };
     }
 
+    /** From 1.21.5 a HashedStack names a changed slot's item and count; its components are hashes. */
     private static boolean claimsStack(InventoryClick click, int slot, SimItemStack expected) {
-        return sameStack(click.changedSlots().get(slot), expected) && click.matches().test(slot, expected);
+        SimItemStack claim = click.changedSlots().get(slot);
+        return claim != null
+                && claim.isEmpty() == expected.isEmpty()
+                && (claim.isEmpty()
+                        || claim.getItem() == expected.getItem() && claim.getCount() == expected.getCount())
+                && click.matches().test(slot, expected);
+    }
+
+    /**
+     * Whether the client refills the open menu's result slot itself: MerchantResultSlot#onTake sets the payment back,
+     * which recomputes the trade, and LoomMenu#slotsChanged sets the pattern's banner again.
+     */
+    public boolean refillsResult() {
+        return sendsDropSwing()
+                && (serverContainerType == MenuType.MERCHANT || serverContainerType == MenuType.LOOM);
+    }
+
+    /**
+     * Whether AbstractContainerMenu#doClick repeats this THROW while the refilled result slot holds the same item. Each
+     * round drops a stack, and every drop swings before the click is sent. A round uses up at least one item of a
+     * payment slot, so the click claims such a slot changed and no more rounds than a slot holds items.
+     */
+    public boolean throwsRefilledResult(InventoryClick click, int drops) {
+        return refillsResult()
+                && click.windowId() == openWindowID
+                && click.clickType() == WindowClickType.THROW
+                && click.button() == 1
+                && click.slot() == (serverContainerType == MenuType.MERCHANT ? 2 : 3)
+                && drops <= MAX_STACK_SIZE
+                && (click.changedSlots().containsKey(0) || click.changedSlots().containsKey(1));
     }
 
     /** Only defer consecutive swings while there is a result that can drop multiple stacks. */

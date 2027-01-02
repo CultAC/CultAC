@@ -34,8 +34,8 @@ import java.util.ArrayDeque;
  * onGround=false, as for any ground claim the engine finds no floor for. Horizontal movement is judged as on any other
  * tick; after such a tick over a column the server has not sent, the next one may start on the ground or off it.
  *
- * <p>A ground claim at a block's top over a column the server has not sent, level or at the end of a fall, is also
- * predicted on a floor there ({@link #standsOnKeptFloor}). A tick that floor explains is held the same way, and the next
+ * <p>A ground claim at a block's top or at the destination's level over a column the server has not sent, level or at
+ * the end of a fall, is also predicted on a floor there ({@link #standsOnKeptFloor}). A tick that floor explains is held the same way, and the next
  * one starts on the ground: Entity#onGround stays with the client when the column arrives and through a teleport that
  * leaves it alone.
  *
@@ -53,8 +53,9 @@ import java.util.ArrayDeque;
  * skipped move kept: after such a held claim it does, otherwise it is predicted with and without it. This holds for
  * the 1.21.11 to 26.3 clients, and not after a correction.
  *
- * <p>All open when a teleport is accepted; the kept floor closes after {@link #MAX_KEPT_FLOOR_TICKS} client ticks and
- * the others after {@link #MAX_TICKS}, the sent columns with the kept floor once the client stood on terrain it kept.
+ * <p>All open when a teleport is accepted; the kept floor and the sent columns close after
+ * {@link #MAX_KEPT_FLOOR_TICKS} client ticks and the others after {@link #MAX_TICKS}, as the sent columns do after a
+ * correction.
  * The ground claim closes earlier, at the first move that changes the level or the first move once every column under
  * the box is in the world; the sent columns stop at the first tick once every column under the box is proven, the kept
  * floor once every column under it is sent.
@@ -88,8 +89,6 @@ public final class TeleportGroundHold {
     private boolean heldUnsent;
     private boolean keptGround;
     private boolean heldGroundFromBefore;
-    /** Whether a tick since the last teleport was held over a column the server had not sent. */
-    private boolean stoodOnUnsent;
     private Vec3 lateStuckSpeed;
 
     TeleportGroundHold(CultPlayer player) {
@@ -114,7 +113,6 @@ public final class TeleportGroundHold {
         this.heldInFlight = false;
         this.heldUnsent = false;
         this.heldGroundFromBefore = keptGround;
-        this.stoodOnUnsent = false;
         this.lateStuckSpeed = null;
     }
 
@@ -122,7 +120,6 @@ public final class TeleportGroundHold {
         this.endHold();
         this.worldTicksLeft = 0;
         this.keptFloorTicksLeft = 0;
-        this.stoodOnUnsent = false;
         this.serverY = Double.NaN;
     }
 
@@ -266,11 +263,12 @@ public final class TeleportGroundHold {
 
     /**
      * Whether this client tick is predicted against the sent columns too: a column under the player's box is not
-     * proven, and a teleport was accepted fewer than {@link #MAX_TICKS} client ticks ago, or fewer than
-     * {@link #MAX_KEPT_FLOOR_TICKS} when the client stood on terrain it kept since.
+     * proven, and a teleport was accepted fewer than {@link #MAX_KEPT_FLOOR_TICKS} client ticks ago, or a correction
+     * fewer than {@link #MAX_TICKS}. The ping that proves a column follows every column sent in its server tick, and a
+     * client ticks on the first of them while the rest still arrive.
      */
     boolean inFlightWorld() {
-        if (this.worldTicksLeft <= 0 && !(this.stoodOnUnsent && this.keptFloorTicksLeft > 0)) return false;
+        if (this.worldTicksLeft <= 0 && this.keptFloorTicksLeft <= 0) return false;
         if (this.player.isDisabled()) return false;
         CompensatedWorld world = this.player.compensatedWorld;
         SimpleCollisionBox box = this.boxAt(new Vec3(this.player.x, this.player.y, this.player.z));
@@ -292,7 +290,7 @@ public final class TeleportGroundHold {
     }
 
     /**
-     * Whether {@code result} is a walk or a fall that claims the ground at a block's top fewer than
+     * Whether {@code result} is a walk or a fall that claims the ground at a {@link #keptLevel} fewer than
      * {@link #MAX_KEPT_FLOOR_TICKS} client ticks after a teleport, no higher than its destination and over a column the
      * server has not sent. A gliding client is left out. A floor at the end of a fall with damage is left out too,
      * counted from the destination and from where the server's count began: a jump from it would end that count
@@ -307,10 +305,15 @@ public final class TeleportGroundHold {
         Vec3 start = context.getStart();
         Vec3 end = context.getEnd();
         if (start == null || end == null || end.y > start.y || end.y > this.destinationY) return false;
-        if (end.y < this.destinationY - SAFE_FALL || end.y != Math.rint(end.y)) return false;
+        if (end.y < this.destinationY - SAFE_FALL || !this.keptLevel(end.y)) return false;
         double landing = Double.isNaN(this.serverY) ? 0.0D : Math.max(0.0D, this.serverY - end.y);
         if (this.serverFall + landing > SAFE_FALL || this.holdsClaim(result)) return false;
         return this.columnUnderBoxUnsent(start) || this.columnUnderBoxUnsent(end);
+    }
+
+    /** A level a floor of terrain the client kept can have: a block's top, or the destination's own on a lower block. */
+    private boolean keptLevel(double y) {
+        return y == Math.rint(y) || y == this.destinationY && CompensatedWorld.floorWithTop(y) != 0;
     }
 
     /**
@@ -345,7 +348,6 @@ public final class TeleportGroundHold {
             result.setGroundHeld(true);
             this.heldInFlight = true;
             this.keptGround = true;
-            this.stoodOnUnsent = true;
             return true;
         }
         if (this.ticksLeft <= 0) return false;
@@ -371,7 +373,6 @@ public final class TeleportGroundHold {
         Vec3 end = result.getSimulationContext().getEnd();
         this.heldUnsent =
                 columnInFlight && (end == null ? this.columnUnderBoxUnsent() : this.columnUnderBoxUnsent(end));
-        this.stoodOnUnsent |= this.heldUnsent;
         this.heldGroundFromBefore = !columnInFlight && earlierGround && this.onGroundBefore && standsStill(result);
         return true;
     }

@@ -154,6 +154,68 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** A slab, a path or a snow layer of kept terrain holds the client at a level between two blocks. */
+    @Test
+    void walkingOnKeptTerrainBelowAWholeBlockRaisesNoFlag() throws Exception {
+        for (double part : new double[] {0.0625, 0.375, 0.5, 0.9375}) {
+            Vec3 destination = FAR.add(0, part, 0);
+            try (var f = teleportedTo(destination)) {
+                standOnKeptTerrain(f, destination);
+                for (int tick = 0; tick <= TeleportGroundHold.MAX_TICKS; tick++) {
+                    PredictionResult standing = move(f, destination, true).result();
+                    assertTrue(standing.getFlags().isEmpty(), part + " tick " + tick + " " + describe(standing));
+                }
+                f.input(FORWARD);
+                PredictionResult walk = move(f, destination.add(0, 0, GROUND_WALK), true).result();
+                assertTrue(walk.getFlags().isEmpty(), part + " " + describe(walk));
+            }
+        }
+    }
+
+    /** No vanilla block ends 0.3 above its bottom, and a client can only have walked at the destination's own level. */
+    @Test
+    void aClaimBetweenBlocksWithoutAFloorFlags() throws Exception {
+        for (double[] levels : new double[][] {{0.3, 0.3}, {0.5, 0.375}}) {
+            Vec3 destination = FAR.add(0, levels[0], 0);
+            try (var f = teleportedTo(destination)) {
+                move(f, destination, false);
+                for (int tick = 0; tick < TeleportGroundHold.MAX_TICKS; tick++) move(f, FAR.add(0, levels[1], 0), true);
+                PredictionResult claim = move(f, FAR.add(0, levels[1], 0), true).result();
+                assertFalse(claim.getFlags().isEmpty(), describe(claim));
+            }
+        }
+    }
+
+    /** The ping behind a column arrives after every column of its server tick; the client already lands on the first. */
+    @Test
+    void landingOnASentColumnLongBeforeItsProofRaisesNoFlag() throws Exception {
+        PredictionResult landing = fallTwoBlocks(true, FLOOR_Y);
+        assertTrue(landing.getFlags().isEmpty(), describe(landing));
+        assertTrue(landing.isInFlightWorld(), describe(landing));
+    }
+
+    @Test
+    void stoppingAFallWhereTheSentColumnHasNoFloorFlags() throws Exception {
+        PredictionResult overAir = fallTwoBlocks(false, FLOOR_Y);
+        assertFalse(overAir.getFlags().isEmpty(), describe(overAir));
+        PredictionResult aboveTheFloor = fallTwoBlocks(true, FLOOR_Y + 0.25);
+        assertFalse(aboveTheFloor.getFlags().isEmpty(), describe(aboveTheFloor));
+    }
+
+    /** A fall from rest two blocks above a sent column, for six ticks, and a ground claim at {@code landing}. */
+    private static PredictionResult fallTwoBlocks(boolean floor, double landing) throws Exception {
+        Vec3 above = FAR.add(0, 2, 0);
+        try (var f = teleportedTo(above)) {
+            sendFloorsAround(f, FAR, floor);
+            move(f, above, false);
+            for (int tick = 1; tick <= 6; tick++) {
+                PredictionResult falling = move(f, above.add(0, fall(tick), 0), false).result();
+                assertTrue(falling.getFlags().isEmpty(), "tick " + tick + " " + describe(falling));
+            }
+            return move(f, new Vec3(FAR.x, landing, FAR.z), true).result();
+        }
+    }
+
     private static void standOnKeptTerrain(JavaTickFixture f, Vec3 at) {
         assertTrue(move(f, at, false).result().getFlags().isEmpty(), "accept tick");
         assertHeld(f, move(f, at, true), "standing");

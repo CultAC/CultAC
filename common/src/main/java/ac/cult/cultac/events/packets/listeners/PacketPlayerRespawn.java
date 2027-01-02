@@ -148,6 +148,7 @@ public class PacketPlayerRespawn {
         // A proxy may rewrite it independently of the backend's native entity ID.
         player.entityID = packet.playerId();
         if (!player.isBedrockMovement()) {
+            player.packetStateData.loginProof = player.lastTransactionSent.get() + 1;
             player.compensatedEntities.serverPositionsMap.clear();
             player.compensatedEntities.clientItems.levelDropSent();
             player.getSetbackTeleportUtil().loginSent();

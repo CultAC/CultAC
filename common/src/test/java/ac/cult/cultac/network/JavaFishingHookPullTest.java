@@ -60,7 +60,8 @@ class JavaFishingHookPullTest {
         V_26_1(ProtocolVersion.V26_3, ClientVersion.V_26_1),
         V_26_2(ProtocolVersion.V26_3, ClientVersion.V_26_2),
         V_26_3(ProtocolVersion.V26_3, ClientVersion.V_26_3),
-        V_26_4(ProtocolVersion.V26_4, ClientVersion.V_26_4);
+        V_26_4(ProtocolVersion.V26_4, ClientVersion.V_26_4),
+        V_26_4_1(ProtocolVersion.V26_4, ClientVersion.V_26_4_1);
 
         final ProtocolVersion protocol;
         final ClientVersion client;

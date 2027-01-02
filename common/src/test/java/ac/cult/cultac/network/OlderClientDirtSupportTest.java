@@ -104,6 +104,7 @@ class OlderClientDirtSupportTest {
 
     private static void placedFlowerBlocksThePick(Setup s) {
         assertTrue(s.place(GROUND, 1));
+        s.swing();
         s.tick();
         assertEquals("minecraft:sunflower", s.key(GROUND.above()));
         assertEquals("minecraft:sunflower", s.key(GROUND.above().above()));
@@ -231,6 +232,10 @@ class OlderClientDirtSupportTest {
             ByteBuf read = fixture.channel.readInbound();
             read.release();
             return true;
+        }
+
+        void swing() {
+            fixture.forward(fixture.id(ServerboundPackets.SWING, "punch"));
         }
 
         void tick() {

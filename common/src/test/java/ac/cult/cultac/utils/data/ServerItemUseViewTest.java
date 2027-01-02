@@ -396,6 +396,175 @@ class ServerItemUseViewTest {
         assertEquals((390.0 - 330.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
     }
 
+    /**
+     * A meal pressed behind a clear the client has not processed, acknowledged ahead of its flag on a round trip longer
+     * than the meal. The client's answers to the clear, the flag and the meal's end arrive together after the end.
+     */
+    private static ServerItemUseView.Outcome mealBehindAClear(ServerItemUseView.Evidence evidence) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 32, "minecraft:bread");
+        h.view.serverFlags(false, false, 3, h.now);
+        h.view.use(false, 42, h.now, List.of(ItemUtil.modelItems().stack("minecraft:bread", 1)));
+        h.ticks(1, evidence, false);
+        h.view.serverAck(42);
+        h.view.serverFlags(true, false, 4, h.now);
+        h.ticks(32, evidence, false);
+        h.view.serverComplete(5, h.now);
+        h.view.serverFlags(false, false, 6, h.now);
+        h.ticks(1, UNSLOWED, false);
+        for (int proof = 3; proof <= 6; proof++) h.view.acknowledge(proof, h.now);
+        return h.last();
+    }
+
+    @Test
+    void theSlowedTicksOfAPressBehindAnEarlierClearPayForItsUse() {
+        assertEquals(0, mealBehindAClear(SLOWED).debt(), 1e-6);
+        assertEquals(31, mealBehindAClear(UNSLOWED).debt(), 1e-6);
+    }
+
+    /** Ten meals the client can't start itself: it presses both hands, and the server's flag starts it. */
+    private static double mealsTheClientRefuses(boolean pressesOffhand, ServerItemUseView.Evidence afterTheFlag) {
+        return mealsPressed(pressesOffhand, true, afterTheFlag);
+    }
+
+    private static double mealsPressed(
+            boolean pressesOffhand, boolean mayRefuse, ServerItemUseView.Evidence afterTheFlag) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 32, "minecraft:bread");
+        var bread = List.of(ItemUtil.modelItems().stack("minecraft:bread", 1));
+        for (int i = 0; i < 10; i++) {
+            h.view.use(false, 3 * i + 1, h.now, bread, true, mayRefuse);
+            if (pressesOffhand) h.view.use(true, 3 * i + 2, h.now, List.of(), false);
+            h.view.serverFlags(true, false, 2 * i + 2, h.now);
+            h.ticks(10, UNSLOWED, false);
+            h.view.acknowledge(2 * i + 2, h.now);
+            h.ticks(20, afterTheFlag, false);
+            h.view.release(h.now);
+            h.view.serverFlags(false, false, 2 * i + 3, h.now);
+            h.view.acknowledge(2 * i + 3, h.now);
+        }
+        return debt(h);
+    }
+
+    @Test
+    void anOffHandPressShowsThatTheClientsMainHandUseFailed() {
+        assertEquals(0, mealsTheClientRefuses(true, SLOWED), 1e-6);
+        assertEquals(100, mealsTheClientRefuses(false, SLOWED), 1e-6);
+        assertEquals(200, mealsTheClientRefuses(true, UNSLOWED), 10);
+    }
+
+    @Test
+    void anOffHandPressBehindAUseTheClientCertainlyStartedExcusesNothing() {
+        assertEquals(100, mealsPressed(true, false, SLOWED), 1e-6);
+    }
+
+    /**
+     * A use over six frames that each answer a ping and then run {@code ticksPerFrame} ticks 30 ms apart, with
+     * {@code framePeriods} between two frames' starts. The release comes {@code releaseAfter} ticks into the last.
+     */
+    private static double framesOfSlowTicks(int ticksPerFrame, int framePeriods, int releaseAfter) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:bow");
+        long frame = h.now;
+        h.view.acknowledge(-100, frame);
+        h.view.use(false, 1, frame, List.of());
+        h.view.serverFlags(true, false, 1, frame);
+        for (int i = 0; i < 6; i++) {
+            for (int tick = 1; tick <= ticksPerFrame; tick++) {
+                long at = frame + tick * ms(30);
+                if (i == 5 && tick == releaseAfter + 1) h.view.release(at);
+                h.view.tickEnd(SLOWED, 0, at);
+            }
+            frame += framePeriods * TICK;
+            h.view.acknowledge(-99 + i, frame);
+        }
+        h.view.tickEnd(SLOWED, 0, frame + TICK);
+        h.view.acknowledge(-90, frame + 2 * TICK);
+        assertEquals(1, h.finished.size());
+        return debt(h);
+    }
+
+    /** Minecraft#runTick runs at most 10 of the ticks due in a frame and drops the rest. */
+    @Test
+    void aFrameOfTenTicksDropsTheTimeBeyondThem() {
+        for (int releaseAfter : new int[] {0, 4, 9})
+            assertEquals(0, framesOfSlowTicks(10, 13, releaseAfter), 2, "released after " + releaseAfter);
+        assertTrue(framesOfSlowTicks(9, 13, 4) > 11);
+        assertTrue(framesOfSlowTicks(6, 12, 4) > 11);
+    }
+
+    /**
+     * Ten unslowed ticks, a freeze, and the ten ticks of its late frame. The use ends at the server inside the freeze,
+     * or at the client's release in the late frame. Returns the debt of six uses.
+     */
+    private static double unslowedTicksAheadOfAFreeze(boolean serverEnds, int freezePeriods) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 32, "minecraft:bread");
+        for (int i = 0; i < 6; i++) {
+            h.view.acknowledge(1000 + 3 * i, h.now);
+            h.view.use(false, i + 1, h.now, List.of());
+            h.view.serverFlags(true, false, 1001 + 3 * i, h.now);
+            h.ticks(10, UNSLOWED, false);
+            h.now += freezePeriods * TICK;
+            if (serverEnds) h.view.serverFlags(false, false, 1002 + 3 * i, h.now - TICK);
+            h.view.acknowledge(1001 + 3 * i, h.now);
+            if (serverEnds) h.view.acknowledge(1002 + 3 * i, h.now);
+            else h.view.release(h.now);
+            for (int tick = 0; tick < 10; tick++) h.view.tickEnd(SLOWED, 0, h.now + tick);
+            h.ticks(5, SLOWED, false);
+        }
+        assertEquals(6, h.finished.size());
+        return debt(h);
+    }
+
+    /** The freeze is out of the use's time once, whether a stall or a full frame takes it out. */
+    @Test
+    void aFrameOfTenTicksBehindAFreezeKeepsTheDebtAheadOfIt() {
+        for (boolean serverEnds : new boolean[] {false, true})
+            for (int freeze : new int[] {15, 21, 30})
+                assertTrue(
+                        unslowedTicksAheadOfAFreeze(serverEnds, freeze) > 48, "server " + serverEnds + " " + freeze);
+    }
+
+    /** The flags go from the off hand's use to the main hand's with no clear between them. */
+    @Test
+    void theFlagsOfTheOtherHandEndAUse() {
+        var h = new Harness();
+        h.view.use(true, 1, h.now, List.of());
+        h.view.serverFlags(true, true, 1, h.now);
+        h.ticks(10, SLOWED, true);
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(true, false, 2, h.now);
+        h.view.acknowledge(1, h.now);
+        h.view.acknowledge(2, h.now);
+        assertEquals(1, h.finished.size());
+        assertEquals(0, h.last().debt(), 1e-6);
+        h.ticks(10, UNSLOWED, true);
+        h.view.release(h.now);
+        assertEquals(2, h.finished.size());
+        assertEquals(10, h.last().debt(), 1e-6);
+    }
+
+    /** Presses of both hands every four ticks while the client has not processed the main hand's use flag. */
+    @Test
+    void laterPressesOfBothHandsDoNotStartARefusedMainHandUse() {
+        for (boolean pressesOffhand : new boolean[] {true, false}) {
+            var h = new Harness();
+            h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:bow");
+            int sequence = 0;
+            for (int press = 0; press < 4; press++) {
+                h.view.use(false, ++sequence, h.now, List.of());
+                if (pressesOffhand) h.view.use(true, ++sequence, h.now, List.of(), false);
+                if (press == 0) h.view.serverFlags(true, false, 1, h.now);
+                h.ticks(4, UNSLOWED, false);
+            }
+            h.view.acknowledge(1, h.now);
+            h.ticks(5, SLOWED, false);
+            h.view.release(h.now);
+            assertEquals(pressesOffhand ? 0 : 16, h.last().debt(), 1e-6, "off hand pressed: " + pressesOffhand);
+        }
+    }
+
     /** Ticks where the client view holds (or lost) the used item before each tick. */
     private static void ticks(Harness h, int count, boolean holds, ServerItemUseView.Evidence evidence) {
         for (int i = 0; i < count; i++) {

@@ -223,6 +223,30 @@ class EntityCodecBaseTest {
         }
     }
 
+    /**
+     * Entity#snapTo leaves the running interpolation, and InterpolationHandler#interpolateTo of a packet without a
+     * position starts from the snapped position toward the target that interpolation still has.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aRotationBehindAFarSyncLeadsBackToTheRunningTarget(Version version) throws Exception {
+        Vec3 standing = new Vec3(0.5, FLOOR_Y, 0.5);
+        try (var f = fixture(version, standing)) {
+            spawnPlayer(f, new Vec3d(3.5, FLOOR_Y, 1.5));
+            f.tick(standing, true);
+            move(f, ENTITY, 4096, 0, 0);
+            f.tick(standing, true);
+            positionSync(f, new Vec3d(3.5, FLOOR_Y + 70, 1.5));
+            rotate(f, 90, 30);
+            for (int i = 0; i < 3; i++) f.tick(standing, true);
+            var box = f.player.compensatedEntities.getEntity(ENTITY).getPossibleMovementCollisionBoxes();
+            assertEquals(4.5, (box.minX + box.maxX) / 2, 1e-6, "shown x");
+            assertEquals(FLOOR_Y, box.minY, 0.05, "shown y");
+        }
+    }
+
     // PositionMoveRotation#of and #ofEntityUsingLerpTarget: a teleport is measured from the active lerp target.
     @ParameterizedTest
     @EnumSource(

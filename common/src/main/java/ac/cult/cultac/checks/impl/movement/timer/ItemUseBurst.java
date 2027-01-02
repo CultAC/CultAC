@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.movement.timer;
 
+import ac.cult.blocksim.data.ItemComponents;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
@@ -22,6 +23,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.data.ItemUseBurstBalance;
+import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.ServerItemUseView;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -300,10 +302,26 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         if (!player.usesModernJavaItemUse()) return;
         view.period(period());
         SimItemStack held = player.getInventory().getHandItem(hand);
-        // MultiPlayerGameMode sends the press of a stack still on the client's cooldown and starts no use.
+        // MultiPlayerGameMode sends the press of a stack still on the client's cooldown, or of a meal the client is too
+        // full for (Consumable#canConsume), and starts no use.
         boolean clientCanStart = ServerItemUseView.clientCanStart(held, useItem)
-                && !player.checkManager.getCompensatedCooldown().hasItem(held);
-        view.use(hand == Hand.OFF_HAND, sequence, now.getAsLong(), List.of(serverHandStack(hand)), clientCanStart);
+                && !player.checkManager.getCompensatedCooldown().hasItem(held)
+                && !refusesMeal(held);
+        boolean mayRefuse =
+                !player.actionManager.canStartUsingItem(held) || ItemUseInventory.possiblyRefused(player, hand);
+        view.use(
+                hand == Hand.OFF_HAND,
+                sequence,
+                now.getAsLong(),
+                List.of(serverHandStack(hand)),
+                clientCanStart,
+                mayRefuse);
+    }
+
+    private boolean refusesMeal(SimItemStack held) {
+        if (held == null || held.isEmpty() || player.food < 20 || player.isInvulnerable) return false;
+        var food = ItemComponents.food(held.components());
+        return food != null && !food.canAlwaysEat();
     }
 
     private ServerItemUseView.Profile resolve(boolean offhand, List<SimItemStack> captured) {

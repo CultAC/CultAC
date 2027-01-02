@@ -182,12 +182,17 @@ public class PacketSelfMetadataListener {
                 if (!resent) player.serverSentSelfLivingFlags = handState.detach();
 
                 if (player.usesModernJavaItemUse()) {
+                    boolean stops = ((byte) handValue & 0x01) == 0;
+                    int preceding = player.lastTransactionSent.get();
                     var proof = player.appendTrailingProofTransaction(event);
                     if (resent) player.itemUseBurst.flagsResent(proof);
                     else player.itemUseBurst.serverFlags((byte) handValue, proof);
                     if (proof != null) {
                         if (!event.isInsideBundle()) event.bundle();
+                        if (stops)
+                            player.latencyUtils.addRealTimeTask(preceding, player.clientItemUse::stopReachable);
                         player.latencyUtils.addRealTimeTask(proof.transaction(), () -> {
+                            if (stops) player.clientItemUse.stopHandled();
                             // LivingEntity#onSyncedDataUpdated leaves the pose to Player#updatePlayerPose after aiStep.
                             player.isRiptidePose = isRiptiding;
                             boolean clientUsing = player.clientItemUse.definitelyUsing();

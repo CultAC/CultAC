@@ -67,6 +67,38 @@ class JavaSlimeTrapdoorHeadHitTest {
     }
 
     /**
+     * LivingEntity#jumpFromGround raises the y a bounce left to the jump's. Both end at the trapdoor, and the slime keeps
+     * the faster rise for longer.
+     */
+    @Test
+    void aJumpOutOfABounceStaysAtTheCeilingUntilGravityTurnsIt() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            slimeUnderTrapdoors(f);
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            f.place(new Vec3(0.5, FLOOR_Y + 0.0125F, 0.5), new Vec3(0.0, -0.3, 0.0));
+            checkY(f, "landing", 0.0, true);
+            for (int tick = 1; tick <= 6; tick++) checkY(f, "under the trapdoor " + tick, 0.0125F, false);
+            checkY(f, "second landing", 0.0, true);
+        }
+    }
+
+    @Test
+    void stayingAtTheCeilingLongerThanAJumpFlags() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            slimeUnderTrapdoors(f);
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            f.place(new Vec3(0.5, FLOOR_Y + 0.0125F, 0.5), new Vec3(0.0, -0.3, 0.0));
+            checkY(f, "landing", 0.0, true);
+            for (int tick = 1; tick <= 6; tick++) checkY(f, "under the trapdoor " + tick, 0.0125F, false);
+            PredictionResult held = f.tick(new Vec3(0.5, FLOOR_Y + 0.0125F, 0.5), false);
+            assertTrue(
+                    held.getFlags().stream()
+                            .anyMatch(flag -> flag.getCheck().getCheckName().equals("VerticalOffset")),
+                    describe(held));
+        }
+    }
+
+    /**
      * Entity#restituteMovementAfterCollisions zeroes y at each head hit, and at a landing slower than gravity: the
      * grounded tick after that landing scales the jump's velocity by SlimeBlock#stepOn from the zeroed y.
      */
@@ -154,8 +186,7 @@ class JavaSlimeTrapdoorHeadHitTest {
         return new Vec3(x - 269.0, y - 62.0 + FLOOR_Y, z - 138.0);
     }
 
-    /** Slime under trapdoors, and the client just after its sprint jump off the slime with {@code jumpY} carried. */
-    private static void start(JavaTickFixture f, double jumpY) {
+    private static void slimeUnderTrapdoors(JavaTickFixture f) {
         var registry = DataTables.defaults().registry();
         int trapdoor = registry.with(registry.block("minecraft:oak_trapdoor").defaultState(), "half", "top");
         for (int x = -8; x <= 8; x++) {
@@ -166,6 +197,16 @@ class JavaSlimeTrapdoorHeadHitTest {
             }
         }
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    private static void checkY(JavaTickFixture f, String name, double height, boolean onGround) {
+        PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y + height, 0.5), onGround);
+        assertTrue(exact(result), name + ": " + describe(result));
+    }
+
+    /** Slime under trapdoors, and the client just after its sprint jump off the slime with {@code jumpY} carried. */
+    private static void start(JavaTickFixture f, double jumpY) {
+        slimeUnderTrapdoors(f);
 
         Vec3 jumpFrom = recorded(269.3992434403807, 62.0, 148.8933003526408);
         Vec3 jumpTo = recorded(269.4309727524378, 62.012500047683716, 149.15548685817885);

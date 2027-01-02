@@ -79,17 +79,27 @@ public final class ClientVisibilityProcessor extends CultProcessor
     }
 
     public boolean placeHidden(ServerboundUseItemOn packet) {
-        if (untrackedCamera() || unsentColumn(packet.blockPosition())) return false;
+        if (untrackedCamera() || player.compensatedWorld.lacksColumn(packet.blockPosition())) return false;
         return hidden(() -> visibility.placeHidden(packet, positionError()));
     }
 
     public boolean blockFaceHidden(BlockPos position, Direction face) {
-        if (untrackedCamera() || unsentColumn(position)) return false;
+        if (untrackedCamera() || player.compensatedWorld.lacksColumn(position)) return false;
         return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
     }
 
+    /** The outline at {@code position}, with that of the block a client that refused its last placement there holds. */
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
-        return inClientLevel(() -> visibility.outlineBoxes(position));
+        var world = player.compensatedWorld;
+        List<SimpleCollisionBox> boxes = inClientLevel(() -> visibility.outlineBoxes(position));
+        if (!world.mayRefuseUnlitCrops()) return boxes;
+        boxes.addAll(world.withoutUnlitCrops(() -> pickedOutline(position)));
+        return boxes;
+    }
+
+    /** The outline the pick of this tick clipped at {@code position}, before the tick's own uses and digs changed it. */
+    public List<SimpleCollisionBox> pickedOutline(BlockPos position) {
+        return inClientLevel(() -> visibility.pickedOutline(position));
     }
 
     /**
@@ -192,11 +202,6 @@ public final class ClientVisibilityProcessor extends CultProcessor
     // A target or camera riding outside the local player's own riding tree has no simulated position.
     private boolean untrackedView(PacketEntity target) {
         return player.compensatedEntities.isUntrackedRider(target) || untrackedCamera();
-    }
-
-    /** A client that kept terrain picks in a column before the server sends it, where the world holds no block to judge. */
-    private boolean unsentColumn(BlockPos position) {
-        return player.compensatedWorld.getChunk(position.x() >> 4, position.z() >> 4) == null;
     }
 
     private boolean untrackedCamera() {

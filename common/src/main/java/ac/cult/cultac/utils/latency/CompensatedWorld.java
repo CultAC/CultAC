@@ -63,6 +63,8 @@ import org.jetbrains.annotations.Nullable;
 // Inspired by
 // https://github.com/GeyserMC/Geyser/blob/master/connector/src/main/java/org/geysermc/connector/network/session/cache/ChunkCache.java
 public class CompensatedWorld {
+    private static final int CARPET =
+            DataTables.defaults().registry().block("minecraft:white_carpet").defaultState();
     private static final int RECENT_CLIENT_COLLISION_CHANGE_TICKS = 3;
     private static final int RECENT_CLIENT_FLUID_CHANGE_TICKS = 3;
     private static final int RECENT_CHANGE_TRIM_PEAK = 64;
@@ -213,7 +215,7 @@ public class CompensatedWorld {
     private @Nullable List<ReplacedBlock> replacedBlocks;
     private final UnsentSlotStart unsentSlotStart;
     private final DeclaredPlacements declaredPlacements;
-    /** Cells of {@link #plantedCrop} by the sequence of their use. */
+    /** Cells of {@link #plantedCrop} and {@link #refusedPlacement} by the sequence of their use. */
     private final Long2IntOpenHashMap unlitCrops = new Long2IntOpenHashMap();
     private boolean cropsRefused;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
@@ -1241,7 +1243,12 @@ public class CompensatedWorld {
      * unknown. Until the client applies the acknowledgement of that use it holds either the plant or the block before it.
      */
     public void plantedCrop(BlockPos pos) {
-        if (!player.isBedrockMovement()) unlitCrops.put(pos.asLong(), clientWireSequence);
+        if (!player.isBedrockMovement()) refusedPlacement(pos, clientWireSequence);
+    }
+
+    /** The client may hold the block before the placement the use of {@code sequence} predicted at {@code pos}. */
+    public void refusedPlacement(BlockPos pos, int sequence) {
+        unlitCrops.put(pos.asLong(), sequence);
     }
 
     /**
@@ -1252,12 +1259,20 @@ public class CompensatedWorld {
         unlitCrops.replace(pos.asLong(), clientWireSequence);
     }
 
-    /** Whether the client may have refused a crop of {@link #plantedCrop}. */
+    /**
+     * Whether the server has sent no column at {@code pos}. A client that kept its terrain there acts on blocks this
+     * world reads as air.
+     */
+    public boolean lacksColumn(BlockPos pos) {
+        return getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null;
+    }
+
+    /** Whether the client may have refused a placement of {@link #plantedCrop} or {@link #refusedPlacement}. */
     public boolean mayRefuseUnlitCrops() {
         return !unlitCrops.isEmpty();
     }
 
-    /** {@code query} in the level of a client that refused every crop of {@link #plantedCrop}. */
+    /** {@code query} in the level of a client that refused every placement {@link #mayRefuseUnlitCrops} asks about. */
     public <T> T withoutUnlitCrops(java.util.function.Supplier<T> query) {
         boolean previous = cropsRefused;
         cropsRefused = true;
@@ -3395,23 +3410,37 @@ public class CompensatedWorld {
     }
 
     /**
-     * Shows every column the server has not sent as one layer of stone whose top is {@code level}, with air above and
-     * below: the floor of a client standing at that level on terrain it kept from an earlier visit. Off outside a
-     * prediction that asks for it.
+     * Shows every column the server has not sent as one layer of blocks whose top is {@code level}, with air above and
+     * below: the floor of a client standing at that level on terrain it kept from an earlier visit. Shows none at a
+     * level {@link #floorWithTop} has no block for. Off outside a prediction that asks for it.
      */
-    public void showKeptFloor(int level) {
-        int floorY = level - 1;
-        if (floorY < minHeight || floorY >= maxHeight) return;
+    public void showKeptFloor(double level) {
+        int floorY = CultMath.ceil(level) - 1;
+        int state = floorWithTop(level);
+        if (state == 0 || floorY < minHeight || floorY >= maxHeight) return;
         PalettedSection states = PalettedSection.blocks();
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                states.getAndSet(CachedChunk.index(x, floorY & 15, z), BlockIds.STONE.defaultState());
+                states.getAndSet(CachedChunk.index(x, floorY & 15, z), state);
             }
         }
         CachedSection[] sections = new CachedSection[getHeight() >> 4];
         sections[(floorY - minHeight) >> 4] = CachedSection.received(states, 16 * 16, 0);
         keptFloor = new CachedChunk(sections, 0);
         chunksChanged();
+    }
+
+    /**
+     * A block whose collision box covers its whole column and ends at {@code level}, or air when vanilla has none:
+     * stone at a whole level, snow layers at an eighth, a carpet or farmland a sixteenth above or below a whole level.
+     */
+    public static int floorWithTop(double level) {
+        double sixteenths = (level - Math.floor(level)) * 16.0D;
+        if (sixteenths == 0.0D) return BlockIds.STONE.defaultState();
+        if (sixteenths == 1.0D) return CARPET;
+        if (sixteenths == 15.0D) return BlockIds.FARMLAND.defaultState();
+        if (sixteenths % 2.0D != 0.0D) return 0;
+        return BlockProps.LAYERS.with(BlockIds.SNOW.defaultState(), (int) (sixteenths / 2.0D) + 1);
     }
 
     public void hideKeptFloor() {

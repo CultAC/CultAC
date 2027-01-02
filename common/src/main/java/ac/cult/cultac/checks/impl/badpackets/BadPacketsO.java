@@ -60,6 +60,8 @@ public class BadPacketsO extends Check implements CheckListener {
             }
         }
 
+        // A reply still under way when the LOGIN was sent answers the server the client is leaving.
+        if (player.loginInFlight()) return;
         handleInvalidKeepAlive(event, id);
     }
 

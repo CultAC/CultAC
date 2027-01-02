@@ -311,6 +311,58 @@ class ItemUseBurstTest {
         });
     }
 
+    private static SimItemStack stack(String item) {
+        return ItemUtil.modelItems().stack(item, 1);
+    }
+
+    /** Consumable#canConsume: a client that is full starts no meal, and its server may already be hungry. */
+    private static double mealsPressedAt(int clientFood) {
+        double[] violations = new double[1];
+        run(f -> {
+            SimItemStack bread = stack("minecraft:bread");
+            f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, bread);
+            f.player.food = clientFood;
+            for (int i = 0; i < 20; i++) {
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, i + 1, 0, 0));
+                f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(100 + i, null));
+                f.unslowedTicks(3);
+                f.check.acknowledge(100 + i);
+                f.ticks(4);
+                f.check.onPlayerAction(null, f.player, f.release());
+                f.check.serverFlags((byte) 0, null);
+                f.ticks(5);
+            }
+            violations[0] = f.check.violations;
+        });
+        return violations[0];
+    }
+
+    @Test
+    void aMealTheFullClientRefusesStartsAtTheServersFlag() {
+        assertEquals(0, mealsPressedAt(20));
+        assertTrue(mealsPressedAt(19) > 0);
+    }
+
+    /** InteractionResult#consumesAction of a shield ends Minecraft#startUseItem ahead of the off hand. */
+    @Test
+    void anOffHandPressBehindAShieldDoesNotHideItsUnslowedTicks() {
+        run(f -> {
+            f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, stack("minecraft:shield"));
+            for (int i = 0; i < 6; i++) {
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2 * i + 1, 0, 0));
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.OFF_HAND, 2 * i + 2, 0, 0));
+                f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(100 + i, null));
+                f.unslowedTicks(8);
+                f.check.acknowledge(100 + i);
+                f.ticks(2);
+                f.check.onPlayerAction(null, f.player, f.release());
+                f.check.serverFlags((byte) 0, null);
+                f.ticks(5);
+            }
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
     private static final int ROUND_TRIP = 5;
 
     /**
