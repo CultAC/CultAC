@@ -2182,6 +2182,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             return;
         }
         this.startingVelsBeforeRide = null;
+        this.player.compensatedEntities.fishingRodPulls.removeIf(pull -> pull.vehicle() == null);
         this.player.riptideSpinCertain = false;
         this.rideTickEyeInWater = WorldStageBuilder.passengerEyeInWater(this.player);
         this.lastWorldEyeInWater = this.rideTickEyeInWater;
