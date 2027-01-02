@@ -39,6 +39,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
@@ -344,6 +345,20 @@ class SaddleControlSwitchTest {
             double slowedTwice = first * (0.6F * 0.91F) + first;
             PredictionResult result = controlledTick(f, START.add(0, 0, first + slowedTwice), true, "slowed twice");
             assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** A crawler that mounts keeps its SWIMMING pose until Player#updatePlayerPose ends the first ride tick. */
+    @Test
+    void aCrawlThatEndsOnASteeredMountSlowsItForOneTick() throws Exception {
+        double first = 0.98F * (0.175F * (0.21600002F / (0.6F * 0.6F * 0.6F))) * 0.3F;
+        try (var f = ridden()) {
+            saddle(f);
+            assertExactTick(f, START, true, "saddled");
+            f.player.refreshPlayerPose(Pose.SWIMMING);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            assertExactTick(f, START, true, "crawl ends");
+            assertExactTick(f, START.add(0, 0, first), true, "slowed");
         }
     }
 
