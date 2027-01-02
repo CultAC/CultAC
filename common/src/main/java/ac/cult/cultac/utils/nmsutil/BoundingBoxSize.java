@@ -137,12 +137,33 @@ public class BoundingBoxSize {
 
         // Vanilla Entity#positionRider subtracts the rider's current, scaled attachment
         // after the vehicle supplies its passenger point, including for stationary seats.
-        var vehicleAttachment = baseDimensions(passenger)
-                .vehicleAttachment(passenger.scale, getAttachmentYaw(passenger, player), roundedMth);
+        Vec3 vehicleAttachment = vehicleAttachment(passenger, player, roundedMth);
         return new Vec3(
-                x + passengerAttachment.x - vehicleAttachment.x(),
-                y + passengerAttachment.y - vehicleAttachment.y(),
-                z + passengerAttachment.z - vehicleAttachment.z());
+                x + passengerAttachment.x - vehicleAttachment.x,
+                y + passengerAttachment.y - vehicleAttachment.y,
+                z + passengerAttachment.z - vehicleAttachment.z);
+    }
+
+    /**
+     * Entity#getVehicleAttachmentPoint. A baby's BABY_DIMENSIONS scale the type's attachments; from 26.1 those of a
+     * baby zombie or piglin name their own.
+     */
+    private static Vec3 vehicleAttachment(PacketEntity passenger, CultPlayer player, boolean roundedMth) {
+        ClientVersion version = player.getClientVersion();
+        float scale = passenger.scale;
+        if (passenger.isBaby && !player.isBedrockMovement() && version.isNewerThanOrEquals(ClientVersion.V_1_20_5)) {
+            if (version.isNewerThanOrEquals(ClientVersion.V_26_1)) {
+                switch (EntityTypeUtil.getKey(passenger.type).getPath()) {
+                    case "zombie", "frostbite", "drowned", "husk", "zombified_piglin", "piglin":
+                        return new Vec3(0.0D, 0.1875F * scale, 0.0D);
+                    case "zombie_villager":
+                        return new Vec3(0.0D, 0.125F * scale, 0.0D);
+                }
+            }
+            scale *= getBabyScale(passenger, version);
+        }
+        return nativeVector(baseDimensions(passenger)
+                .vehicleAttachment(scale, getAttachmentYaw(passenger, player), roundedMth));
     }
 
     /**
