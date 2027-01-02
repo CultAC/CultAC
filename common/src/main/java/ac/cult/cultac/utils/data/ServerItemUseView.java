@@ -124,6 +124,8 @@ public final class ServerItemUseView {
         final int firstTick;
         final List<SimItemStack> captured;
         boolean clientCanStart;
+        // The client may refuse the use even so: a bow or crossbow without an arrow it knows of.
+        boolean mayRefuse;
         long maxPeriod;
         long endedAt = Long.MIN_VALUE;
         int endTick;
@@ -143,6 +145,7 @@ public final class ServerItemUseView {
                 int firstTick,
                 List<SimItemStack> captured,
                 boolean clientCanStart,
+                boolean mayRefuse,
                 long period) {
             this.offhand = offhand;
             this.sequence = sequence;
@@ -150,6 +153,7 @@ public final class ServerItemUseView {
             this.firstTick = firstTick;
             this.captured = captured;
             this.clientCanStart = clientCanStart;
+            this.mayRefuse = mayRefuse;
             this.maxPeriod = period;
         }
     }
@@ -496,6 +500,9 @@ public final class ServerItemUseView {
     private long itemsMovedAt = Long.MIN_VALUE;
     private DroppedTicks droppedTicks;
     private LateEnd lateEnd;
+    // A main hand press of this client tick that may have started the paused use.
+    private int mainPress;
+    private long mainPressAt = Long.MIN_VALUE;
     // The client's latest answer, the first of those less than one period apart, and the last before that one.
     private long answeredAt = Long.MIN_VALUE;
     private long answersFrom = Long.MIN_VALUE;
@@ -569,15 +576,30 @@ public final class ServerItemUseView {
      * stack starts a use at this press ({@link #clientCanStart(SimItemStack, boolean)}) and is on no cooldown there.
      */
     public void use(boolean offhand, int sequence, long now, List<SimItemStack> captured, boolean clientCanStart) {
+        use(offhand, sequence, now, captured, clientCanStart, true);
+    }
+
+    /** {@code mayRefuse} is false for a stack the client certainly starts to use if {@code clientCanStart}. */
+    public void use(
+            boolean offhand,
+            int sequence,
+            long now,
+            List<SimItemStack> captured,
+            boolean clientCanStart,
+            boolean mayRefuse) {
         // Minecraft#handleKeybinds sends no press while the client is using.
         localUse = null;
+        if (offhand) mainPressAt = Long.MIN_VALUE;
+        else restartAtMainPress();
         // LivingEntity#startUsingItem is a no-op while the server is already using an item.
         if (session != null && session.serverActive()) {
             if (session.paused() && session.offhand == offhand && clientCanStart) {
-                trace(() -> "use seq=" + sequence + " restarts the paused client use");
-                finishEnded(now);
-                session.clientStarts(now);
-                session.clientStarted = true;
+                if (offhand || !mayRefuse) {
+                    restartAtPress(sequence, now);
+                } else {
+                    mainPress = sequence;
+                    mainPressAt = now;
+                }
                 return;
             }
             trace(() -> "use seq=" + sequence + " " + hand(offhand) + " ignored: server already using "
@@ -588,16 +610,56 @@ public final class ServerItemUseView {
         // previous use's client window cannot extend past this packet.
         finishEnded(now);
         if (session != null) finishAtArrival(session, now);
+        if (offhand) mainHandPassed();
         // The late frame's remaining ticks belong to this use.
         if (clientCanStart || captured.stream().anyMatch(ServerItemUseView::clientCanStart)) settleLateEnd();
+        press(offhand, sequence, now, captured, clientCanStart, mayRefuse);
+    }
+
+    /** The main hand press of this client tick started a paused use, as no off hand press followed it. */
+    private void restartAtMainPress() {
+        if (mainPressAt == Long.MIN_VALUE) return;
+        long at = mainPressAt;
+        mainPressAt = Long.MIN_VALUE;
+        if (session != null && session.serverActive() && session.paused() && !session.offhand)
+            restartAtPress(mainPress, at);
+    }
+
+    private void restartAtPress(int sequence, long at) {
+        trace(() -> "use seq=" + sequence + " restarts the paused client use");
+        finishEnded(at);
+        session.clientStarts(at);
+        session.clientStarted = true;
+    }
+
+    private void press(
+            boolean offhand,
+            int sequence,
+            long now,
+            List<SimItemStack> captured,
+            boolean clientCanStart,
+            boolean mayRefuse) {
         if (candidates.size() == MAX_CANDIDATES) candidates.removeFirst();
-        var candidate = new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, period);
+        var candidate = new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, mayRefuse, period);
         // A clear whose proof is still unanswered reaches the client after this press.
         candidate.clearAfterPress = clearProof != NO_PROOF;
         candidates.addLast(candidate);
         trace(() -> "use seq=" + sequence + " " + hand(offhand) + " candidate, holding "
                 + captured.stream().map(SimItemStack::itemKey).toList()
                 + (clientCanStart ? "" : ", the client's stack starts no use"));
+    }
+
+    /**
+     * Minecraft#startUseItem returns once a hand's use succeeds, so an off hand press in the main hand press's client
+     * tick shows that the client's own use of the main hand failed (a bow without an arrow, food while full).
+     */
+    private void mainHandPassed() {
+        for (var it = candidates.descendingIterator(); it.hasNext(); ) {
+            Candidate main = it.next();
+            if (main.offhand) continue;
+            if (main.mayRefuse && main.firstTick == tick && main.endedAt == Long.MIN_VALUE) main.clientCanStart = false;
+            return;
+        }
     }
 
     /**
@@ -1076,6 +1138,7 @@ public final class ServerItemUseView {
 
     /** ServerboundClientTickEnd. {@code clockAtLeast} is a proven lower bound on the client's time. */
     public void tickEnd(Evidence evidence, long clockAtLeast, long now) {
+        restartAtMainPress();
         long previous = lastTickEnd;
         long gap = now - previous;
         tick++;
@@ -1168,6 +1231,7 @@ public final class ServerItemUseView {
         Arrays.fill(emptied, false);
         itemsMovedAt = Long.MIN_VALUE;
         answeredAt = answersFrom = answeredBefore = Long.MIN_VALUE;
+        mainPressAt = Long.MIN_VALUE;
         completionSentAt = Long.MIN_VALUE;
         candidates.clear();
         localUse = null;
@@ -1184,6 +1248,7 @@ public final class ServerItemUseView {
 
     private void stopAtArrival(
             String cause, boolean mainHandOnly, long now, boolean lastTickMayBeLocal, boolean sentWhileUsing) {
+        restartAtMainPress();
         if (localUse != null && !(mainHandOnly && localUse.offhand)) localUse = null;
         if (!(mainHandOnly && emptyOffhand)) usesNothing = false;
         int ended = 0;

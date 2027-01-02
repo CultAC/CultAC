@@ -396,6 +396,62 @@ class ServerItemUseViewTest {
         assertEquals((390.0 - 330.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
     }
 
+    /** Ten meals the client can't start itself: it presses both hands, and the server's flag starts it. */
+    private static double mealsTheClientRefuses(boolean pressesOffhand, ServerItemUseView.Evidence afterTheFlag) {
+        return mealsPressed(pressesOffhand, true, afterTheFlag);
+    }
+
+    private static double mealsPressed(
+            boolean pressesOffhand, boolean mayRefuse, ServerItemUseView.Evidence afterTheFlag) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 32, "minecraft:bread");
+        var bread = List.of(ItemUtil.modelItems().stack("minecraft:bread", 1));
+        for (int i = 0; i < 10; i++) {
+            h.view.use(false, 3 * i + 1, h.now, bread, true, mayRefuse);
+            if (pressesOffhand) h.view.use(true, 3 * i + 2, h.now, List.of(), false);
+            h.view.serverFlags(true, false, 2 * i + 2, h.now);
+            h.ticks(10, UNSLOWED, false);
+            h.view.acknowledge(2 * i + 2, h.now);
+            h.ticks(20, afterTheFlag, false);
+            h.view.release(h.now);
+            h.view.serverFlags(false, false, 2 * i + 3, h.now);
+            h.view.acknowledge(2 * i + 3, h.now);
+        }
+        return debt(h);
+    }
+
+    @Test
+    void anOffHandPressShowsThatTheClientsMainHandUseFailed() {
+        assertEquals(0, mealsTheClientRefuses(true, SLOWED), 1e-6);
+        assertEquals(100, mealsTheClientRefuses(false, SLOWED), 1e-6);
+        assertEquals(200, mealsTheClientRefuses(true, UNSLOWED), 10);
+    }
+
+    @Test
+    void anOffHandPressBehindAUseTheClientCertainlyStartedExcusesNothing() {
+        assertEquals(100, mealsPressed(true, false, SLOWED), 1e-6);
+    }
+
+    /** Presses of both hands every four ticks while the client has not processed the main hand's use flag. */
+    @Test
+    void laterPressesOfBothHandsDoNotStartARefusedMainHandUse() {
+        for (boolean pressesOffhand : new boolean[] {true, false}) {
+            var h = new Harness();
+            h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:bow");
+            int sequence = 0;
+            for (int press = 0; press < 4; press++) {
+                h.view.use(false, ++sequence, h.now, List.of());
+                if (pressesOffhand) h.view.use(true, ++sequence, h.now, List.of(), false);
+                if (press == 0) h.view.serverFlags(true, false, 1, h.now);
+                h.ticks(4, UNSLOWED, false);
+            }
+            h.view.acknowledge(1, h.now);
+            h.ticks(5, SLOWED, false);
+            h.view.release(h.now);
+            assertEquals(pressesOffhand ? 0 : 16, h.last().debt(), 1e-6, "off hand pressed: " + pressesOffhand);
+        }
+    }
+
     /** Ticks where the client view holds (or lost) the used item before each tick. */
     private static void ticks(Harness h, int count, boolean holds, ServerItemUseView.Evidence evidence) {
         for (int i = 0; i < count; i++) {
