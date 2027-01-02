@@ -207,6 +207,14 @@ public class HorizontalAnalyzer implements EngineCheck {
                             preCollisionMovement(result),
                             touchedFaces(player, result, Collisions.Axis.X) | faces(climbX),
                             touchedFaces(player, result, Collisions.Axis.Z) | faces(climbZ)));
+            Vec3 shovedWhole = shovedPreCollisionMovement(result);
+            if (shovedWhole != null) {
+                Vec3 input = getBestTheoreticalPlayerInput(
+                        target.subtract(shovedWhole),
+                        result.getSimulationContext().getXRot(),
+                        result.getSimulationContext().getVersion());
+                requiredAxis = Math.min(requiredAxis, Math.max(Math.abs(input.x), Math.abs(input.z)));
+            }
             speedFlagAmount = requiredAxis - maxDirLength;
 
             if (speedFlagAmount > 0.001) {
@@ -892,11 +900,23 @@ public class HorizontalAnalyzer implements EngineCheck {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();
-        if (trace == null
-                || trace.preCollisionMovement() == null
-                || trace.collisionBaseOffset().lengthSqr() > 1.0E-14) {
-            return null;
-        }
+        return trace == null || trace.collisionBaseOffset().lengthSqr() > 1.0E-14
+                ? null
+                : withoutStuckSpeed(result, trace);
+    }
+
+    /** {@link #preCollisionMovement} of a move a piston or shulker shoved, with the shove; null without one. */
+    private static Vec3 shovedPreCollisionMovement(PredictionResult result) {
+        MovementTrace trace = result.getValidMovements() == null
+                ? null
+                : result.getValidMovements().getClosestTrace();
+        if (trace == null || trace.collisionBaseOffset().lengthSqr() <= 1.0E-14) return null;
+        Vec3 movement = withoutStuckSpeed(result, trace);
+        return movement == null ? null : movement.add(trace.collisionBaseOffset());
+    }
+
+    private static Vec3 withoutStuckSpeed(PredictionResult result, MovementTrace trace) {
+        if (trace.preCollisionMovement() == null) return null;
         Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(result.getSimulationContext());
         if (stuck == null || stuck.x == 1.0D && stuck.y == 1.0D && stuck.z == 1.0D) {
             return trace.preCollisionMovement();

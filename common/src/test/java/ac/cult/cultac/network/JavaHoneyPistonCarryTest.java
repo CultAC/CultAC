@@ -11,6 +11,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
@@ -68,6 +69,48 @@ class JavaHoneyPistonCarryTest {
             if (version.isOlderThan(ClientVersion.V_26_3)) assertExact(stand(f, START, true));
             assertFalse(exact(stand(f, START + 0.8, version.isOlderThan(ClientVersion.V_26_3))));
         }
+    }
+
+    /** The shove leaves the player in the air: the next travel slows the crouching player's input at the speed of the air. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aHoneyBlockCarriesACrouchingPlayerWhoWalks(ClientVersion version) throws Exception {
+        walkCrouchingOnMovedHoney(version, true);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aHoneyBlockLeavesTheInputOfACrouchingPlayerSlow(ClientVersion version) throws Exception {
+        walkCrouchingOnMovedHoney(version, false);
+    }
+
+    private static void walkCrouchingOnMovedHoney(ClientVersion version, boolean slows) throws Exception {
+        try (var f = pushed(version, "honey_block")) {
+            float yaw = 24.0F;
+            f.player.xRot = yaw;
+            Vec3 at = new Vec3(0.5, FLOOR_Y, START);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, true, false));
+            Vec3 first = input(0.0, 0.98, 0.1, yaw);
+            at = at.add(first);
+            assertExact(f.tick(at, true));
+            f.input(new ServerboundPlayerInput(true, false, true, false, false, false, false));
+            double slow = slows ? 0.98 * 0.3 : 0.98 * 0.5;
+            Vec3 second = first.scale(0.6F * 0.91F).add(input(slow, slow, 0.02, yaw));
+            at = at.add(second).add(0, 0, 0.5);
+            PredictionResult carried = f.tick(at, true);
+            if (slows) assertExact(carried);
+            else JavaTickFixture.assertRejected(carried, "NoSneakSlow");
+        }
+    }
+
+    private static Vec3 input(double left, double forward, double speed, float yaw) {
+        double sin = Math.sin(Math.toRadians(yaw));
+        double cos = Math.cos(Math.toRadians(yaw));
+        return new Vec3((left * cos - forward * sin) * speed, 0, (forward * cos + left * sin) * speed);
     }
 
     /** The honey blocks a sticky piston pulls back carry the player that stands on the trench floor inside them. */
