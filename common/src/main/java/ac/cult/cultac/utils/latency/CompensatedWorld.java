@@ -63,6 +63,8 @@ import org.jetbrains.annotations.Nullable;
 // Inspired by
 // https://github.com/GeyserMC/Geyser/blob/master/connector/src/main/java/org/geysermc/connector/network/session/cache/ChunkCache.java
 public class CompensatedWorld {
+    private static final int CARPET =
+            DataTables.defaults().registry().block("minecraft:white_carpet").defaultState();
     private static final int RECENT_CLIENT_COLLISION_CHANGE_TICKS = 3;
     private static final int RECENT_CLIENT_FLUID_CHANGE_TICKS = 3;
     private static final int RECENT_CHANGE_TRIM_PEAK = 64;
@@ -3395,23 +3397,37 @@ public class CompensatedWorld {
     }
 
     /**
-     * Shows every column the server has not sent as one layer of stone whose top is {@code level}, with air above and
-     * below: the floor of a client standing at that level on terrain it kept from an earlier visit. Off outside a
-     * prediction that asks for it.
+     * Shows every column the server has not sent as one layer of blocks whose top is {@code level}, with air above and
+     * below: the floor of a client standing at that level on terrain it kept from an earlier visit. Shows none at a
+     * level {@link #floorWithTop} has no block for. Off outside a prediction that asks for it.
      */
-    public void showKeptFloor(int level) {
-        int floorY = level - 1;
-        if (floorY < minHeight || floorY >= maxHeight) return;
+    public void showKeptFloor(double level) {
+        int floorY = CultMath.ceil(level) - 1;
+        int state = floorWithTop(level);
+        if (state == 0 || floorY < minHeight || floorY >= maxHeight) return;
         PalettedSection states = PalettedSection.blocks();
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                states.getAndSet(CachedChunk.index(x, floorY & 15, z), BlockIds.STONE.defaultState());
+                states.getAndSet(CachedChunk.index(x, floorY & 15, z), state);
             }
         }
         CachedSection[] sections = new CachedSection[getHeight() >> 4];
         sections[(floorY - minHeight) >> 4] = CachedSection.received(states, 16 * 16, 0);
         keptFloor = new CachedChunk(sections, 0);
         chunksChanged();
+    }
+
+    /**
+     * A block whose collision box covers its whole column and ends at {@code level}, or air when vanilla has none:
+     * stone at a whole level, snow layers at an eighth, a carpet or farmland a sixteenth above or below a whole level.
+     */
+    public static int floorWithTop(double level) {
+        double sixteenths = (level - Math.floor(level)) * 16.0D;
+        if (sixteenths == 0.0D) return BlockIds.STONE.defaultState();
+        if (sixteenths == 1.0D) return CARPET;
+        if (sixteenths == 15.0D) return BlockIds.FARMLAND.defaultState();
+        if (sixteenths % 2.0D != 0.0D) return 0;
+        return BlockProps.LAYERS.with(BlockIds.SNOW.defaultState(), (int) (sixteenths / 2.0D) + 1);
     }
 
     public void hideKeptFloor() {

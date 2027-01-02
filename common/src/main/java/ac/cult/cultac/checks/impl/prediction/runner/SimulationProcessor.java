@@ -1773,7 +1773,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
                 if (result.isKeptFloorWorld()) {
                     this.player.compensatedWorld.showKeptFloor(
-                            (int) result.getSimulationContext().getEnd().y);
+                            result.getSimulationContext().getEnd().y);
                 }
                 this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
                 this.player.compensatedWorld.setRestView(result.isClientRestWorld());
@@ -3152,7 +3152,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         stepCollisionMemo.open(memoise);
         collisionProbe.openGatherMemo(memoise);
         world.setInFlightView(true);
-        world.showKeptFloor((int) end.y);
+        world.showKeptFloor(end.y);
         try {
             PredictionResult kept = predictBorderWalls(
                     player,
