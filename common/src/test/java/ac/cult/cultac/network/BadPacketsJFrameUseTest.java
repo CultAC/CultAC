@@ -17,6 +17,8 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 /**
@@ -46,9 +48,10 @@ class BadPacketsJFrameUseTest {
         }
     }
 
-    @Test
-    void aFrameUseOffAStillRotationAndBackIsOnThePath() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_4", "V_26_4_1"})
+    void aFrameUseOffAStillRotationAndBackIsOnThePath(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             var t = new Ticks(f, STILL_YAW, UP);
 
             t.useItem(STILL_YAW, STILL_USE_PITCH);
@@ -57,9 +60,10 @@ class BadPacketsJFrameUseTest {
         }
     }
 
-    @Test
-    void aFrameUseFarOffAStillRotationFlags() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_4", "V_26_4_1"})
+    void aFrameUseFarOffAStillRotationFlags(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             var t = new Ticks(f, STILL_YAW, UP);
 
             t.useItem(STILL_YAW, UP + 10.0f);

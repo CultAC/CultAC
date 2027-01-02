@@ -225,7 +225,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
     private boolean framesUses() {
         ClientVersion version = player.getClientVersion();
         return version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
-                && version.isOlderThanOrEquals(ClientVersion.V_26_3);
+                && version.isOlderThanOrEquals(ClientVersion.V_26_4_1);
     }
 
     // A use sent on a frame between two ticks carries the camera rotation of that frame, which the mouse turned from
