@@ -1041,8 +1041,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         });
     }
 
-    // Movement, projectile, falling block and primed TNT ticks and the camera's Entity#getKnownMovement
-    // consume receipt-time velocity.
+    // Movement, projectile, falling block and primed TNT ticks, a mount's aiStep and pushes, and the camera's
+    // Entity#getKnownMovement consume receipt-time velocity.
     // Other entities retain it until a later proven packet makes them the vehicle.
     private boolean readsVelocityOnReceipt(int entityId) {
         Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
@@ -1057,7 +1057,18 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 || tracked != null
                         && (PacketEntityHurtingProjectile.isHurtingProjectile(tracked.getEntityType())
                                 || PacketEntityMovingBlock.isMovingBlock(player, tracked.getEntityType())
-                                || tracked.getEntityType() == EntityTypeIds.FISHING_BOBBER);
+                                || tracked.getEntityType() == EntityTypeIds.FISHING_BOBBER
+                                || isSteerableMob(tracked.getEntityType()));
+    }
+
+    /** Whether a mob of {@code type} can travel on its rider's input, from the delta movement its own ticks left. */
+    private static boolean isSteerableMob(int type) {
+        return EntityTypeUtil.isHorseFamily(type)
+                || EntityTypeUtil.isCamelFamily(type)
+                || EntityTypeUtil.isHappyGhast(type)
+                || EntityTypeUtil.isNautilusFamily(type)
+                || type == EntityTypeIds.PIG
+                || type == EntityTypeIds.STRIDER;
     }
 
     @CultPacketHandler
