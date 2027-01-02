@@ -295,7 +295,7 @@ public final class TeleportGroundHold {
      * server has not sent. A gliding client is left out. A floor at the end of a fall with damage is left out too,
      * counted from the destination and from where the server's count began: a jump from it would end that count
      * ({@link #movementForwarded}). A correction does not open the window again. A claim {@link #apply} holds without a
-     * floor needs none.
+     * floor needs none, unless the tick takes a velocity: the floor decides if the client took it.
      */
     boolean standsOnKeptFloor(PredictionResult result) {
         if (this.keptFloorTicksLeft <= 0 || this.player.isDisabled() || this.player.isBedrockMovement()) return false;
@@ -306,8 +306,13 @@ public final class TeleportGroundHold {
         Vec3 end = context.getEnd();
         if (start == null || end == null || end.y > start.y || end.y > this.destinationY) return false;
         if (end.y < this.destinationY - SAFE_FALL || !this.keptLevel(end.y)) return false;
-        double landing = Double.isNaN(this.serverY) ? 0.0D : Math.max(0.0D, this.serverY - end.y);
-        if (this.serverFall + landing > SAFE_FALL || this.holdsClaim(result)) return false;
+        if (this.holdsClaim(result)) {
+            if (!this.player.checkManager.getKnockbackHandler().hasPacketVelocity()
+                    && !this.player.checkManager.getExplosionHandler().hasPacketVelocity()) return false;
+        } else {
+            double landing = Double.isNaN(this.serverY) ? 0.0D : Math.max(0.0D, this.serverY - end.y);
+            if (this.serverFall + landing > SAFE_FALL) return false;
+        }
         return this.columnUnderBoxUnsent(start) || this.columnUnderBoxUnsent(end);
     }
 

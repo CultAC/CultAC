@@ -73,6 +73,41 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** Entity#move stops a velocity's fall on the floor the client kept, and LocalPlayer#sendPosition sends nothing. */
+    @Test
+    void aFallVelocityOnKeptTerrainIsTaken() throws Exception {
+        for (boolean longFall : new boolean[] {false, true}) {
+            try (var f = longFall ? teleportedAfterAFall() : teleportedTo(FAR)) {
+                move(f, FAR, false);
+                move(f, FAR, true);
+                f.pongThrough(f.velocity(new Vec3(0, -0.0783739241897089, 0)));
+                f.tickEnd();
+                assertEquals(0, f.player.checkManager.getKnockbackHandler().violations, "long fall " + longFall);
+            }
+        }
+    }
+
+    @Test
+    void aPushIgnoredOnKeptTerrainFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            standOnKeptTerrain(f, FAR);
+            f.pongThrough(f.velocity(new Vec3(0.5, -0.0783739241897089, 0)));
+            f.tickEnd();
+            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
+        }
+    }
+
+    /** Teleported in the middle of a fall longer than the default safe_fall_distance. */
+    private static JavaTickFixture teleportedAfterAFall() throws Exception {
+        JavaTickFixture f = new JavaTickFixture();
+        settle(f);
+        Vec3 top = ORIGIN.add(0, 20, 0);
+        f.place(top, Vec3.ZERO);
+        for (int tick = 1; tick <= 12; tick++) f.tick(top.add(0, fall(tick), 0), false);
+        f.teleport(FAR, new RelativeFlag(0));
+        return f;
+    }
+
     /** A full-speed ground walk after a held claim made in cobwebs moves four times what the kept multiplier allows. */
     @Test
     void anUnscaledWalkAfterAHeldClaimFromCobwebsFlags() throws Exception {
