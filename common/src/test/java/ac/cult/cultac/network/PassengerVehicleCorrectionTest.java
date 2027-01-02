@@ -118,6 +118,37 @@ class PassengerVehicleCorrectionTest {
         assertEquals(1, starvationAfterMovingUp(false));
     }
 
+    /** A client with two seconds of latency drives on that long before it reads the correction. */
+    @Test
+    void aDriverWhoseMovesWaitBehindACorrectionStarvesNoPosition() throws Exception {
+        assertEquals(0, starvationBehindACorrection(true));
+    }
+
+    @Test
+    void aDriverThatSendsOnlyItsLookBehindACorrectionIsFlagged() throws Exception {
+        assertEquals(1, starvationBehindACorrection(false));
+    }
+
+    private static double starvationBehindACorrection(boolean drives) throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, f.player.entityID);
+            answerMoves(f);
+            BadPacketsR check = starvation(f);
+            correct(f);
+            for (int tick = 0; tick < 21; tick++) {
+                if (drives) {
+                    assertTrue(tickMove(f, BOAT_AT).isCancelled(), "tick " + tick);
+                } else {
+                    var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, true);
+                    f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+                    f.tickEnd();
+                }
+            }
+            endWindow(f, check);
+            return check.violations;
+        }
+    }
+
     private static double starvationAfterMovingUp(boolean moves) throws Exception {
         try (var f = client()) {
             passengers(f, BOAT, DRIVER, f.player.entityID);
@@ -127,12 +158,7 @@ class PassengerVehicleCorrectionTest {
             passengers(f, BOAT, f.player.entityID);
             answerMoves(f);
 
-            f.player.setExperimentalChecks(true);
-            BadPacketsR check = f.player.checkManager.getCheck(BadPacketsR.class);
-            check.setEnabled(true);
-            check.reload();
-            endWindow(f, check);
-            check.violations = 0;
+            BadPacketsR check = starvation(f);
             for (int tick = 0; tick < 21; tick++) {
                 if (moves) tickMove(f, BOAT_AT);
                 else f.tickEnd();
@@ -140,6 +166,17 @@ class PassengerVehicleCorrectionTest {
             endWindow(f, check);
             return check.violations;
         }
+    }
+
+    /** BadPacketsR at the start of a window. */
+    private static BadPacketsR starvation(JavaTickFixture f) throws Exception {
+        f.player.setExperimentalChecks(true);
+        BadPacketsR check = f.player.checkManager.getCheck(BadPacketsR.class);
+        check.setEnabled(true);
+        check.reload();
+        endWindow(f, check);
+        check.violations = 0;
+        return check;
     }
 
     /** The first pong after BadPacketsR's window. */

@@ -14,6 +14,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
 @CheckData(
@@ -50,7 +51,8 @@ public class BadPacketsR extends Check implements RejectedTickListener {
             positionTickKnown = true;
         }
         // LocalPlayer#sendPosition neither sends nor counts toward its reminder while another entity is the camera.
-        if (!player.cameraEntity.isSelf()) positionSent(player);
+        // ClientLevel#tickEntities ticks a passenger, LocalPlayer too, only below a root in a loaded chunk.
+        if (!player.cameraEntity.isSelf() || ridesUntickedRoot(player)) positionSent(player);
 
         long tickNanos = ItemUseBurst.periodNanos(
                 player.packetStateData.serverTickRate,
@@ -135,6 +137,16 @@ public class BadPacketsR extends Check implements RejectedTickListener {
         positions++;
         lastPositionTick = player.packetStateData.acceptedClientTick;
         positionTickKnown = true;
+    }
+
+    /** The tick's MoveVehicle arrived; while a correction is unanswered it is withheld and reaches no handler. */
+    public void onTickVehicleMove() {
+        if (player.inVehicle()) positionSent(player);
+    }
+
+    private static boolean ridesUntickedRoot(CultPlayer player) {
+        PacketEntity vehicle = player.compensatedEntities.getSelf().getRiding();
+        return vehicle != null && player.compensatedEntities.seatsNoPassengers(vehicle);
     }
 
     @CultPacketHandler
