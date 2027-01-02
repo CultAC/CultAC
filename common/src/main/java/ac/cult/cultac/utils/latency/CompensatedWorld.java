@@ -215,7 +215,7 @@ public class CompensatedWorld {
     private @Nullable List<ReplacedBlock> replacedBlocks;
     private final UnsentSlotStart unsentSlotStart;
     private final DeclaredPlacements declaredPlacements;
-    /** Cells of {@link #plantedCrop} by the sequence of their use. */
+    /** Cells of {@link #plantedCrop} and {@link #refusedPlacement} by the sequence of their use. */
     private final Long2IntOpenHashMap unlitCrops = new Long2IntOpenHashMap();
     private boolean cropsRefused;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
@@ -1243,7 +1243,12 @@ public class CompensatedWorld {
      * unknown. Until the client applies the acknowledgement of that use it holds either the plant or the block before it.
      */
     public void plantedCrop(BlockPos pos) {
-        if (!player.isBedrockMovement()) unlitCrops.put(pos.asLong(), clientWireSequence);
+        if (!player.isBedrockMovement()) refusedPlacement(pos, clientWireSequence);
+    }
+
+    /** The client may hold the block before the placement the use of {@code sequence} predicted at {@code pos}. */
+    public void refusedPlacement(BlockPos pos, int sequence) {
+        unlitCrops.put(pos.asLong(), sequence);
     }
 
     /**
@@ -1262,12 +1267,12 @@ public class CompensatedWorld {
         return getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null;
     }
 
-    /** Whether the client may have refused a crop of {@link #plantedCrop}. */
+    /** Whether the client may have refused a placement of {@link #plantedCrop} or {@link #refusedPlacement}. */
     public boolean mayRefuseUnlitCrops() {
         return !unlitCrops.isEmpty();
     }
 
-    /** {@code query} in the level of a client that refused every crop of {@link #plantedCrop}. */
+    /** {@code query} in the level of a client that refused every placement {@link #mayRefuseUnlitCrops} asks about. */
     public <T> T withoutUnlitCrops(java.util.function.Supplier<T> query) {
         boolean previous = cropsRefused;
         cropsRefused = true;

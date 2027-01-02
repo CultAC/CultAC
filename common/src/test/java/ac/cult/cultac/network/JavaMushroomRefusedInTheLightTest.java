@@ -34,6 +34,7 @@ class JavaMushroomRefusedInTheLightTest {
             f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);
             f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:" + item, 3));
             f.useItemOn(FLOOR, Direction.UP);
+            f.swing();
             f.tickEnd();
             assertEquals(registry.block("minecraft:" + item).defaultState(), world.getBlockStateIdAt(CELL));
 
