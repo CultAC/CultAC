@@ -798,6 +798,12 @@ public class WorldStageBuilder {
             return false;
         });
 
+        if ((state.isInWater() || state.isInLava()) && player.compensatedWorld.mayMissFluidColumn(box)) {
+            state.setWaterTimingUncertain(state.isWaterTimingUncertain() || state.isInWater());
+            state.setWaterUntimed(state.isWaterUntimed() || state.isInWater());
+            state.setInSettledWater(false);
+            state.setLavaTimingUncertain(state.isLavaTimingUncertain() || state.isInLava());
+        }
         return state;
     }
 
